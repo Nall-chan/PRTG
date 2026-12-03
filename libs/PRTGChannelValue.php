@@ -10,7 +10,7 @@ namespace prtg;
  *
  * @package       PRTG
  * @file          PRTGChannelValue.php
- * @author        Michael Tröger <micha@nall-chan.net>
+ * @author        Michael Tröger <nall4chan@gmail.com>
  * @copyright     2026 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
  * @version       2.70

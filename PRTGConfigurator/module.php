@@ -11,7 +11,7 @@ eval('declare(strict_types=1);namespace PRTGConfigurator {?>' . file_get_content
  *
  * @package       PRTG
  * @file          module.php
- * @author        Michael Tröger <micha@nall-chan.net>
+ * @author        Michael Tröger <nall4chan@gmail.com>
  * @copyright     2025 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
  * @version       2.60
@@ -22,7 +22,7 @@ eval('declare(strict_types=1);namespace PRTGConfigurator {?>' . file_get_content
  * PRTGConfigurator Klasse für ein PRTG Konfigurator.
  * Erweitert IPSModule.
  *
- * @author        Michael Tröger <micha@nall-chan.net>
+ * @author        Michael Tröger <nall4chan@gmail.com>
  * @copyright     2025 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
  *

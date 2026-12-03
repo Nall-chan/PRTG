@@ -10,7 +10,7 @@ require_once __DIR__ . '/../libs/PRTGHelper.php';
  *
  * @package       PRTG
  * @file          module.php
- * @author        Michael Tröger <micha@nall-chan.net>
+ * @author        Michael Tröger <nall4chan@gmail.com>
  * @copyright     2025 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
  * @version       2.60
@@ -21,7 +21,7 @@ require_once __DIR__ . '/../libs/PRTGHelper.php';
  * PRTGSensor Klasse für ein Sensor von PRTG.
  * Erweitert IPSModule.
  *
- * @author        Michael Tröger <micha@nall-chan.net>
+ * @author        Michael Tröger <nall4chan@gmail.com>
  * @copyright     2025 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
  *

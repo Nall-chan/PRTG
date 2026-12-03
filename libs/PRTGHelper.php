@@ -10,7 +10,7 @@ namespace prtg;
  *
  * @package       PRTG
  * @file          module.php
- * @author        Michael Tröger <micha@nall-chan.net>
+ * @author        Michael Tröger <nall4chan@gmail.com>
  * @copyright     2025 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
  * @version       2.60
@@ -38,7 +38,7 @@ require_once __DIR__ . '/PRTGChannelValue.php';
  * Erfordert die Methoden IOMessageSink (Alias von InstanceStatus::MessageSink), RegisterParent,
  * HasActiveParent und IOChangeState sowie die Eigenschaft ParentID.
  *
- * @author        Michael Tröger <micha@nall-chan.net>
+ * @author        Michael Tröger <nall4chan@gmail.com>
  * @copyright     2025 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
  *
@@ -101,7 +101,7 @@ trait ParentStatus
  * Sendet Anfragen über den IO an PRTG und merkt sich den Grund eines Fehlers,
  * damit öffentliche Funktionen ihn an den Aufrufer melden können.
  *
- * @author        Michael Tröger <micha@nall-chan.net>
+ * @author        Michael Tröger <nall4chan@gmail.com>
  * @copyright     2025 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
  *
@@ -192,7 +192,7 @@ trait PRTGRequest
  *
  * Erfordert die Traits PRTGRequest und die Methode UpdateState der Klasse.
  *
- * @author        Michael Tröger <micha@nall-chan.net>
+ * @author        Michael Tröger <nall4chan@gmail.com>
  * @copyright     2025 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
  *
