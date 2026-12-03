@@ -30,7 +30,7 @@ require_once __DIR__ . '/PRTGChannelValue.php';
  *
  * Symcon (C++) arbeitet die MessageSink aller Instanzen nacheinander ab. Der ParentIOHelper
  * startet deshalb je Instanz ein Skript, damit ein langer Statuswechsel die übrigen Nachrichten nicht aufhält.
- * Die Rust-Edition (interne Testversion, Stand 9.1; das Verhalten kann sich noch ändern)
+ * Die Rust-Edition (ab Symcon 10.0; das Verhalten kann sich noch ändern)
  * stellt die Nachrichten gleichzeitig zu; die Skripte aller Instanzen starten dann auf
  * einmal und Symcon verwirft einen Teil davon („Zu viele gleichzeitige Skripte“). Dort wird IOChangeState
  * direkt in der MessageSink aufgerufen. Das ist möglich, weil IOChangeState nur Status und Timer setzt.
@@ -85,13 +85,13 @@ trait ParentStatus
     }
 
     /**
-     * Prüft, ob Symcon in der Rust-Edition läuft (Revision beginnt mit „rust-“).
+     * Prüft, ob Symcon in der Rust-Edition läuft (ab Symcon 10.0).
      *
      * @return bool
      */
     private function IsRustKernel(): bool
     {
-        return str_starts_with(IPS_GetKernelRevision(), 'rust-');
+        return version_compare(IPS_GetKernelVersion(), '10.0', '>=');
     }
 }
 
