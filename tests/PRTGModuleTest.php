@@ -381,4 +381,72 @@ class PRTGModuleTest extends TestCase
             }
         }
     }
+
+    /**
+     * Bricht die Übertragung nach den HTTP-Headern ab, ist PRTG nicht erreichbar (trotz HTTP-Code 200).
+     * Eine vollständige, aber ungültige Antwort wird mit ihrem Anfang gemeldet, ohne Zugangsdaten.
+     */
+    public function testRequestErrorsContainReason(): void
+    {
+        $Iid = IPS_CreateInstance(self::IOID);
+        IPS_SetProperty($Iid, 'Password', 'geheim');
+        IPS_ApplyChanges($Iid);
+        $IO = IPS\InstanceManager::getInstanceInterface($Iid);
+        $IO->Hash = '987654';
+
+        $Result = $this->requestAnswer($IO, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"a\":");
+        $this->assertSame(404, $Result['Error']);
+        $this->assertStringContainsString('cURL 18', $Result['Detail']);
+        $this->assertStringContainsString('HTTP 200', $Result['Detail']);
+
+        $Body = "<html><b>Überlast</b>\r\ngeheim passhash=987654</html>";
+        $Result = $this->requestAnswer($IO, "HTTP/1.1 200 OK\r\nContent-Length: " . strlen($Body) . "\r\n\r\n" . $Body);
+        $this->assertSame(405, $Result['Error']);
+        $this->assertStringContainsString('HTTP 200', $Result['Detail']);
+        $this->assertStringContainsString('Überlast', $Result['Detail']);
+        $this->assertStringNotContainsString('geheim', $Result['Detail']);
+        $this->assertStringNotContainsString('987654', $Result['Detail']);
+
+        $Result = $this->requestAnswer($IO, "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");
+        $this->assertSame(503, $Result['Error']);
+        $this->assertStringContainsString('HTTP 503', $Result['Detail']);
+
+        $Result = $this->requestAnswer($IO, "HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\n{\"sensors\":1}");
+        $this->assertSame(405, $Result['Error'], 'abgeschnittenes JSON');
+        $Result = $this->requestAnswer($IO, "HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n{\"sensors\":1}");
+        $this->assertSame(['sensors' => 1, 'Error' => 200], $Result);
+    }
+
+    /**
+     * Der technische Grund steht in Klammern hinter der Fehlermeldung.
+     */
+    public function testReportRequestErrorShowsDetail(): void
+    {
+        $Sensor = IPS\InstanceManager::getInstanceInterface(IPS_CreateInstance(self::SensorID));
+        (new ReflectionProperty($Sensor, 'LastRequestError'))->setValue($Sensor, 'PRTG not reachable');
+        (new ReflectionProperty($Sensor, 'LastRequestDetail'))->setValue($Sensor, 'cURL 28: Timeout, HTTP 0, 5.0 s');
+        $this->expectOutputString('PRTG not reachable (cURL 28: Timeout, HTTP 0, 5.0 s)' . PHP_EOL);
+        $this->assertFalse((new ReflectionMethod($Sensor, 'ReportRequestError'))->invoke($Sensor));
+    }
+
+    /**
+     * Sendet über den IO eine Anfrage an einen lokalen Server, der genau eine vorgegebene Antwort liefert.
+     *
+     * @param object $IO     Instanz des IO
+     * @param string $Answer Rohe HTTP-Antwort
+     *
+     * @return array Ergebnis von SendData
+     */
+    private function requestAnswer(object $IO, string $Answer): array
+    {
+        $Code = '$s = stream_socket_server("tcp://127.0.0.1:0"); echo stream_socket_get_name($s, false), "\n";'
+            . '$c = stream_socket_accept($s, 5); fread($c, 9999); fwrite($c, base64_decode("' . base64_encode($Answer) . '")); fclose($c);';
+        $Process = proc_open([PHP_BINARY, '-r', $Code], [1 => ['pipe', 'w']], $Pipes);
+        $IO->Url = 'http://' . trim((string) fgets($Pipes[1])) . '/';
+        $IO->State = IS_ACTIVE;
+        $Result = (new ReflectionMethod($IO, 'SendData'))->invoke($IO, 'api/table.json');
+        fclose($Pipes[1]);
+        proc_close($Process);
+        return $Result;
+    }
 }

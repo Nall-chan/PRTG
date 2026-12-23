@@ -157,7 +157,7 @@ Einige Symbole sind Font-Awesome-Symbole (z.B. bei `Status`, `Überwachung`, Anz
 ## 7. PHP-Befehlsreferenz
 
 Nach erfolgreichem Pausieren, Fortsetzen oder Quittieren setzt die Instanz die Statusvariablen sofort (z.B. `Pausiert`, nach dem Fortsetzen `Suche`, nach dem Quittieren `Fehler (Bestätigt)`), weil PRTG den neuen Zustand erst verzögert meldet. Beim Fortsetzen stößt sie in PRTG einen sofortigen Scan an. Den tatsächlichen Zustand liefert die nächste Abfrage.  
-Schlägt ein Befehl fehl, gibt er `false` zurück und meldet den Grund (z.B. `PRTG nicht erreichbar`, `Objekt in PRTG nicht gefunden`).  
+Schlägt ein Befehl fehl, gibt er `false` zurück und meldet den Grund (z.B. `PRTG nicht erreichbar`, `Objekt in PRTG nicht gefunden`). Konnte PRTG nicht oder nur unvollständig antworten, steht der technische Grund in Klammern (HTTP-Code, Dauer, cURL-Fehler).  
 
 ```php
 bool PRTG_RequestState(integer $InstanzID);

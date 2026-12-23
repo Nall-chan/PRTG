@@ -117,6 +117,13 @@ trait PRTGRequest
     private string $LastRequestError = '';
 
     /**
+     * Technischer Grund zum Fehler der letzten Anfrage (nur innerhalb eines Aufrufs gültig).
+     *
+     * @var string
+     */
+    private string $LastRequestDetail = '';
+
+    /**
      * Sendet eine Anfrage an den IO und liefert die Antwort.
      *
      * @param string   $Uri       URI der Anfrage
@@ -128,6 +135,7 @@ trait PRTGRequest
     private function SendData(string $Uri, array $QueryData = [], string $PostData = ''): array
     {
         $this->LastRequestError = '';
+        $this->LastRequestDetail = '';
         if (!$this->HasActiveParent()) {
             $this->LastRequestError = 'PRTG not reachable';
             return [];
@@ -149,6 +157,7 @@ trait PRTGRequest
         if ($Result['Error'] != 200) {
             $this->SendDebug('Result Error', $Result, 0);
             $this->LastRequestError = $this->GetRequestErrorText((int) $Result['Error']);
+            $this->LastRequestDetail = (string) ($Result['Detail'] ?? '');
             return [];
         }
         unset($Result['Error']);
@@ -169,20 +178,21 @@ trait PRTGRequest
         return match ($Error) {
             401, IS_EBASE + 2 => 'PRTG: Login failed',
             400, IS_EBASE + 3 => 'PRTG: Invalid request',
-            500               => 'PRTG: Server error',
+            500, 502, 503     => 'PRTG: Server error',
             405               => 'PRTG: Invalid answer',
             default           => 'PRTG not reachable' // 0, 404, IS_INACTIVE, IS_EBASE + 1
         };
     }
 
     /**
-     * Meldet den Fehler der letzten Anfrage an den Aufrufer.
+     * Meldet den Fehler der letzten Anfrage an den Aufrufer, wenn bekannt mit dem technischen Grund in Klammern.
      *
      * @return bool Immer false
      */
     private function ReportRequestError(): bool
     {
-        echo $this->Translate($this->LastRequestError != '' ? $this->LastRequestError : 'PRTG not reachable') . PHP_EOL;
+        echo $this->Translate($this->LastRequestError != '' ? $this->LastRequestError : 'PRTG not reachable') .
+            ($this->LastRequestDetail != '' ? ' (' . $this->LastRequestDetail . ')' : '') . PHP_EOL;
         return false;
     }
 }

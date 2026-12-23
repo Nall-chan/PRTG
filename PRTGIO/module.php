@@ -56,6 +56,16 @@ class PRTGIO extends IPSModuleStrict
     /** Höchstzahl der Kanäle je Sensor in PRTG. */
     private const SensorMaxChannels = 50;
 
+    /** @var int Zeichen einer unerwarteten Antwort, die in der Fehlermeldung stehen */
+    private const AnswerExcerptLength = 100;
+
+    /**
+     * Technischer Grund der letzten Anfrage: HTTP-Code, Dauer und ggf. cURL-Fehler (nur innerhalb eines Aufrufs gültig).
+     *
+     * @var string
+     */
+    private string $RequestDetail = '';
+
     /** @var array $http_error */
     private static $http_error =
         [
@@ -863,10 +873,10 @@ class PRTGIO extends IPSModuleStrict
         $HttpCode = 0;
         $ResultString = $this->SendRequest($url, $HttpCode, $PostData);
         if ($HttpCode == 0) {
-            return ['Error' => 404];
+            return ['Error' => 404, 'Detail' => $this->RequestDetail];
         }
         if ($HttpCode >= 400) {
-            return ['Error' => $HttpCode];
+            return ['Error' => $HttpCode, 'Detail' => $this->RequestDetail];
         }
         if (substr($Uri, -4) == '.htm') {
             $this->SendDebug('Request HTML-Result', $ResultString, 0);
@@ -875,11 +885,33 @@ class PRTGIO extends IPSModuleStrict
         $Result = json_decode($ResultString, true);
         if (!is_array($Result)) {
             $this->SendDebug('Invalid JSON', $ResultString, 0);
-            return ['Error' => 405];
+            return ['Error' => 405, 'Detail' => $this->RequestDetail . ', ' . $this->GetAnswerExcerpt($ResultString)];
         }
         array_walk_recursive($Result, [$this, 'ResultEncode']);
         $Result['Error'] = 200;
         return $Result;
+    }
+
+    /**
+     * GetAnswerExcerpt
+     *
+     * Liefert den Anfang einer unerwarteten Antwort für die Fehlermeldung, ohne HTML und Zugangsdaten.
+     *
+     * @param string $Answer Antwort von PRTG
+     *
+     * @return string Länge und Anfang der Antwort
+     */
+    private function GetAnswerExcerpt(string $Answer): string
+    {
+        $Text = mb_scrub($Answer, 'UTF-8');
+        foreach ([$this->Hash, $this->ReadPropertyString('Password')] as $Secret) {
+            if ($Secret != '') {
+                $Text = str_replace([$Secret, rawurlencode($Secret), urlencode($Secret), htmlspecialchars($Secret)], '***', $Text);
+            }
+        }
+        $Text = preg_replace('/(password|passhash)=[^&\s"\']*/i', '$1=***', $Text);
+        $Text = trim(preg_replace('/[\s\x00-\x1F]+/', ' ', strip_tags($Text)));
+        return strlen($Answer) . ' Bytes' . ($Text != '' ? ': ' . mb_substr($Text, 0, self::AnswerExcerptLength) : '');
     }
 
     /**
@@ -1037,14 +1069,20 @@ class PRTGIO extends IPSModuleStrict
         $Result = curl_exec($ch);
         $HttpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $SSLResult = curl_getinfo($ch, CURLINFO_SSL_VERIFYRESULT);
+        $this->RequestDetail = sprintf('HTTP %d, %.1f s', $HttpCode, curl_getinfo($ch, CURLINFO_TOTAL_TIME));
         if (is_bool($Result)) {
             $Result = '';
+            if (curl_errno($ch) != 0) {
+                // Auch nach den HTTP-Headern (Code 200) kann die Übertragung abbrechen, z.B. durch den Timeout.
+                $this->RequestDetail = sprintf('cURL %d: %s, %s', curl_errno($ch), curl_error($ch), $this->RequestDetail);
+                $HttpCode = 0;
+            }
         }
         if ($HttpCode == 0) {
             if ($SSLResult !== false) {
                 $this->SendDebug('SSL connect', self::$SSLError[$SSLResult] ?? ('SSL error ' . $SSLResult), 0);
             }
-            $this->SendDebug('Not connected', '', 0);
+            $this->SendDebug('Not connected', $this->RequestDetail, 0);
         } elseif ($HttpCode == 400) {
             $this->SendDebug('Bad Request', $HttpCode, 0);
         } elseif ($HttpCode == 401) {

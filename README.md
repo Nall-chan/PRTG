@@ -106,6 +106,16 @@ Es wird automatisch die Konfiguration für den benötigten [IO](PRTGIO/README.md
 
 ### 2. Changelog
 
+**Version 2.72:**  
+
+**Geändertes Verhalten**  
+
+- Gerät und Sensor: Die Meldungen `PRTG nicht erreichbar`, `PRTG: Ungültige Antwort` usw. nennen den technischen Grund (HTTP-Code, Dauer, cURL-Fehler, Anfang einer ungültigen Antwort).  
+
+**Fehlerbehebungen**  
+
+- IO: Bricht die Übertragung mitten in der Antwort ab (z.B. durch Zeitüberschreitung), wird `PRTG nicht erreichbar` statt `PRTG: Ungültige Antwort` gemeldet. Bei der Anmeldung galt dieser Fall als falsche Zugangsdaten.  
+
 **Version 2.71:**  
 
 > [!IMPORTANT]
