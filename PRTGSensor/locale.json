@@ -55,7 +55,7 @@
             "Variable type mismatch for channel \"%s (%s)\"\r\nExpected %s but got %s": "Variablentyp stimmt nicht überein für Kanal \"%s (%s)\"\r\nErwartet wurde %s aber erhalten %s",
             "Channel \"%s (%s)\", lastvalue_raw not found!": "Kanal \"%s (%s)\", lastvalue_raw nicht gefunden!",
             "Value without suffix in channel \"%s (%s)\" detected.\r\nPlease check the PRTG channel configuration.": "Wert ohne Suffix in Kanal \"%s (%s)\" erkannt.\r\nBitte prüfen Sie die PRTG-Kanal-Konfiguration.",
-            "This module is free for non-commercial use,\r\nDonations in support of the author are accepted here:": "Dieses Modul ist für die nicht kommerzielle Nutzung kostenlos,\r\nSchenkungen als Unterstützung für den Autor werden hier akzeptiert:"
+            "Donations in support of the author are accepted here:": "Schenkungen als Unterstützung für den Autor werden hier akzeptiert:"
         }
     }
 }
