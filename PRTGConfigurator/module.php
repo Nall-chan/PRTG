@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 eval('declare(strict_types=1);namespace PRTGConfigurator {?>' . file_get_contents(__DIR__ . '/../libs/helper/BufferHelper.php') . '}');
 eval('declare(strict_types=1);namespace PRTGConfigurator {?>' . file_get_contents(__DIR__ . '/../libs/helper/DebugHelper.php') . '}');
+require_once __DIR__ . '/../libs/PRTGServerAddress.php';
 
 /*
  * @addtogroup prtg
@@ -37,6 +38,7 @@ class PRTGConfigurator extends IPSModuleStrict
 {
     use \PRTGConfigurator\BufferHelper;
     use \PRTGConfigurator\DebugHelper;
+    use \prtg\ServerAddress;
 
     /**
      * Interne Funktion des SDK.
@@ -324,12 +326,7 @@ class PRTGConfigurator extends IPSModuleStrict
             if (!is_string($Url)) {
                 return;
             }
-            $Host = parse_url($Url, PHP_URL_HOST);
-            if (is_string($Host) && ($Host != '')) {
-                $Scheme = parse_url($Url, PHP_URL_SCHEME) ?? 'http';
-                $Port = parse_url($Url, PHP_URL_PORT);
-                $Summary = $Scheme . '://' . $Host . (is_int($Port) ? ':' . $Port : '');
-            }
+            $Summary = $this->GetServerAddress($Url);
         }
         $this->SetSummary($Summary);
     }

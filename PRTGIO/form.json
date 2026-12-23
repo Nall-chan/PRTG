@@ -94,6 +94,48 @@
                     ]
                 }
             ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "SensorPanel",
+            "caption": "Symcon sensor in PRTG",
+            "items": [
+                {
+                    "type": "List",
+                    "name": "Drives",
+                    "caption": "Drives reported to PRTG",
+                    "add": false,
+                    "delete": false,
+                    "rowCount": 5,
+                    "loadValuesFromConfiguration": false,
+                    "columns": [
+                        {
+                            "caption": "Report",
+                            "name": "Active",
+                            "width": "100px",
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Drive",
+                            "name": "Letter",
+                            "width": "200px",
+                            "save": true
+                        },
+                        {
+                            "caption": "Label",
+                            "name": "Label",
+                            "width": "auto"
+                        },
+                        {
+                            "caption": "Size",
+                            "name": "Size",
+                            "width": "120px"
+                        }
+                    ]
+                }
+            ]
         }
     ],
     "actions": [

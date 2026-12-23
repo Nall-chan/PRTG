@@ -13,7 +13,7 @@ namespace prtg;
  * @author        Michael Tröger <nall4chan@gmail.com>
  * @copyright     2026 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
- * @version       2.70
+ * @version       2.71
  *
  */
 
@@ -25,7 +25,9 @@ namespace prtg;
  * - Bandbreite: lastvalue_raw in Byte/s, Volumen in Byte (1024-basiert).
  * - Ältere PRTG-Versionen liefern lastvalue_raw teilweise im internen Format
  *   „ganzzahliger Teil × 10 + Nachkommaanteil“ (93.4 % → 930.4), aktuelle Versionen den echten Wert.
- *   Welches Format vorliegt, wird über den Vergleich mit der Zahl im Anzeigewert entschieden.
+ * - Kanäle mit Skalierung (z.B. SNMP-Sensoren einer USV) liefern lastvalue_raw ganzzahlig und unskaliert
+ *   (24,3 °C → 243; Dauer in 1/100 s: 1 Std. 18 Min. → 468000).
+ *   Welches Format vorliegt, wird über den Vergleich mit dem Anzeigewert entschieden.
  */
 class ChannelValue
 {
@@ -89,6 +91,23 @@ class ChannelValue
         'Mbit/s'    => 125000
     ];
 
+    /** @var array<string, int> Sekunden je Einheit einer Dauer */
+    private const DurationSeconds = [
+        'Tg.'  => 86400,
+        'Std.' => 3600,
+        'Min.' => 60,
+        'Sek.' => 1
+    ];
+
+    /** @var int[] Mögliche Skalierungen eines ganzzahligen Rohwertes */
+    private const RawDivisors = [10, 100];
+
+    /** @var int Skalierung einer Dauer in 1/100 s (SNMP TimeTicks) */
+    private const TimeTicksDivisor = 100;
+
+    /** @var string Zahl im Anzeigewert, unabhängig von der Schreibweise */
+    private const NumberPattern = '/^-?[0-9][0-9.,]*$/';
+
     /** @var string[] Anzeigewerte ohne Daten */
     private const NoData = ['Keine Daten', 'No data'];
 
@@ -121,7 +140,7 @@ class ChannelValue
         $Kind = self::Units[$Unit] ?? null;
         if ($Kind === null) {
             // Unbekannte Einheit: Zahlenwert mit Einheit als Suffix, sonst Text.
-            $Kind = ($HasUnit && is_numeric($Raw) && (self::ParseDisplayNumbers($Tokens[0]) !== [])) ? self::KindNumeric : self::KindText;
+            $Kind = ($HasUnit && is_numeric($Raw) && (preg_match(self::NumberPattern, $Tokens[0]) === 1)) ? self::KindNumeric : self::KindText;
         }
         if (($Kind !== self::KindText) && !is_numeric($Raw)) {
             $Kind = self::KindText;
@@ -131,8 +150,9 @@ class ChannelValue
             return ['Kind' => $Kind, 'Unit' => '', 'Value' => $LastValue, 'HasUnit' => $HasUnit];
         }
         $Value = (float) $Raw;
-        if ($Kind !== self::KindDuration) {
-            // Dauer wird mehrteilig angezeigt („3 Tg. 4 Std.“) und taugt nicht zum Vergleich.
+        if ($Kind === self::KindDuration) {
+            $Value = self::SelectRawDuration($Value, $Tokens);
+        } else {
             $Value = self::SelectRawValue($Value, $Tokens[0], self::DisplayFactors[$Unit] ?? 1);
         }
         $Value = match ($Kind) {
@@ -156,7 +176,10 @@ class ChannelValue
     }
 
     /**
-     * Wählt zwischen Rohwert und intern kodiertem Rohwert den, der zur Zahl im Anzeigewert passt.
+     * Wählt aus dem Rohwert und seinen möglichen Umrechnungen den Wert, der zur Zahl im Anzeigewert passt.
+     *
+     * Rohwerte mit Nachkommaanteil können im internen Format vorliegen, ganzzahlige können skaliert sein.
+     * Ein skalierter Wert gilt nur, wenn er im Rahmen der angezeigten Stellen zur Anzeige passt.
      *
      * @param float  $Raw     Rohwert
      * @param string $Display Zahl aus dem Anzeigewert, z.B. "6,522" oder "93.4"
@@ -166,35 +189,79 @@ class ChannelValue
      */
     private static function SelectRawValue(float $Raw, string $Display, int $Factor): float
     {
-        $Numbers = array_map(fn (float $Number): float => $Number * $Factor, self::ParseDisplayNumbers($Display));
+        $Numbers = self::ParseDisplayNumbers($Display);
         // Ohne Zahl oder bei einem auf 0 gerundeten Anzeigewert ist kein Vergleich möglich.
-        if (($Numbers === []) || (max(array_map('abs', $Numbers)) == 0)) {
+        if (($Numbers === []) || (max(array_map(fn (array $Number): float => abs($Number['Value']), $Numbers)) == 0)) {
             return $Raw;
         }
-        $Decoded = self::DecodeInternal($Raw);
-        $DiffRaw = min(array_map(fn (float $Number): float => abs($Number - $Raw), $Numbers));
-        $DiffDecoded = min(array_map(fn (float $Number): float => abs($Number - $Decoded), $Numbers));
-        return ($DiffDecoded < $DiffRaw) ? $Decoded : $Raw;
+        $IsScaled = floor($Raw) == $Raw;
+        $Candidates = $IsScaled
+            ? array_map(fn (int $Divisor): float => $Raw / $Divisor, self::RawDivisors)
+            : [self::DecodeInternal($Raw)];
+        $Result = $Raw;
+        $BestDiff = min(array_map(fn (array $Number): float => abs($Number['Value'] * $Factor - $Raw), $Numbers));
+        foreach ($Candidates as $Candidate) {
+            foreach ($Numbers as $Number) {
+                $Diff = abs($Number['Value'] * $Factor - $Candidate);
+                if ($IsScaled && ($Diff > $Number['Step'] * $Factor)) {
+                    continue;
+                }
+                if ($Diff < $BestDiff) {
+                    $BestDiff = $Diff;
+                    $Result = $Candidate;
+                }
+            }
+        }
+        return $Result;
+    }
+
+    /**
+     * Wählt bei einer Dauer zwischen Rohwert in Sekunden und Rohwert in 1/100 s den, der zur Anzeige passt.
+     *
+     * @param float    $Raw    Rohwert
+     * @param string[] $Tokens Anzeigewert, abwechselnd Zahl und Einheit, z.B. ['1', 'Std.', '18', 'Min.']
+     *
+     * @return float Dauer in Sekunden; ist die Anzeige nicht lesbar, der Rohwert
+     */
+    private static function SelectRawDuration(float $Raw, array $Tokens): float
+    {
+        if (count($Tokens) % 2 !== 0) {
+            return $Raw;
+        }
+        $Seconds = 0;
+        $Step = 0;
+        foreach (array_chunk($Tokens, 2) as [$Number, $Unit]) {
+            if (!ctype_digit($Number) || !array_key_exists($Unit, self::DurationSeconds)) {
+                return $Raw;
+            }
+            $Step = self::DurationSeconds[$Unit];
+            $Seconds += (int) $Number * $Step;
+        }
+        $Scaled = $Raw / self::TimeTicksDivisor;
+        $DiffScaled = abs($Seconds - $Scaled);
+        // Die Anzeige ist auf die kleinste angezeigte Einheit gekürzt.
+        return (($DiffScaled <= $Step) && ($DiffScaled < abs($Seconds - $Raw))) ? $Scaled : $Raw;
     }
 
     /**
      * Liest die Zahl eines Anzeigewertes in beiden Schreibweisen (englisch und deutsch),
      * da das Tausender- und Dezimaltrennzeichen von der Sprache in PRTG abhängt.
+     * Ein Tausendertrennzeichen gilt nur vor Gruppen aus genau drei Ziffern („24,3“ ist nicht 243).
      *
      * @param string $Display Zahl aus dem Anzeigewert
      *
-     * @return float[] Mögliche Werte (leer, wenn keine Zahl)
+     * @return array<int, array{Value: float, Step: float}> Mögliche Werte mit dem Wert der letzten angezeigten Stelle (leer, wenn keine Zahl)
      */
     private static function ParseDisplayNumbers(string $Display): array
     {
-        if (!preg_match('/^-?[0-9][0-9.,]*$/', $Display)) {
-            return [];
-        }
         $Numbers = [];
         foreach ([[',', '.'], ['.', ',']] as [$Thousands, $Decimal]) {
-            $Number = str_replace([$Thousands, $Decimal], ['', '.'], $Display);
-            if (is_numeric($Number)) {
-                $Numbers[] = (float) $Number;
+            $Pattern = sprintf('/^-?(?:[0-9]+|[1-9][0-9]{0,2}(?:\%s[0-9]{3})+)(?:\%s([0-9]+))?$/', $Thousands, $Decimal);
+            if (preg_match($Pattern, $Display, $Matches)) {
+                $Numbers[] = [
+                    'Value' => (float) str_replace([$Thousands, $Decimal], ['', '.'], $Display),
+                    'Step'  => 10 ** -strlen($Matches[1] ?? '')
+                ];
             }
         }
         return $Numbers;

@@ -106,6 +106,24 @@ Es wird automatisch die Konfiguration für den benötigten [IO](PRTGIO/README.md
 
 ### 2. Changelog
 
+**Version 2.71:**  
+
+> [!IMPORTANT]
+> IO: Der Symcon-Sensor meldet ab Werk nur noch das Systemlaufwerk an PRTG, auch bei vorhandenen Instanzen. Weitere Laufwerke werden in der Instanz unter `Symcon-Sensor in PRTG` aktiviert.  
+
+**Neue Funktionen**  
+
+- IO: Die Laufwerke, die der Symcon-Sensor an PRTG meldet, sind auswählbar.  
+
+**Geändertes Verhalten**  
+
+- IO: Die Zusammenfassung zeigt den PRTG-Server auch an, wenn die Instanz inaktiv ist.  
+
+**Behobene falsche Werte in Statusvariablen**  
+
+- Sensor: Kanäle, deren Werte PRTG skaliert (z.B. Temperatur, Spannung und Restlaufzeit einer USV per SNMP), zeigten um den Faktor 10 oder 100 zu hohe Werte.  
+- Sensor: Bei skalierten Kanälen gingen Nachkommastellen verloren, wenn PRTG den Wert gerundet anzeigt (z.B. 20 % statt 20,8 %).  
+
 **Version 2.70:**  
 
 > [!IMPORTANT]

@@ -53,6 +53,7 @@ Alternativ ist das Modul im Dialog `Instanz hinzufügen` unter dem Hersteller `P
 ![Instanz hinzufügen](../imgs/create.png)  
 
 Die erweiterten SSL-Einstellungen sind ab Werk inaktiv. Für selbst signierte Zertifikate sind z.B. `Deaktiviere Prüfung des Hostnamen` und `Deaktiviere Prüfung der Gegenstelle` zu aktivieren.  
+Die Zusammenfassung der Instanz zeigt den PRTG-Server (ohne Pfad und Zugangsdaten).  
 
 Die Adresse des Ereignis-WebHooks für PRTG wird unterhalb der Konfiguration angezeigt.  
 Dabei werden sowohl mehrere IP-Adressen als auch die globalen NAT-Einstellungen von Symcon beachtet.  
@@ -76,6 +77,7 @@ Ist es aus anderen Gründen nötig, die Adresse anzupassen, so kann dies im Bere
 | https benutzen                       | ReturnProtocol |  bool   |    false     | `true` = Ereignis-WebHook mit https, `false` = mit http                       |
 | Benutzername (WebHook)               | HookUsername   | string  |              | Benutzername für Abrufe über den WebHook (leer = ohne Anmeldung)              |
 | Passwort (WebHook)                   | HookPassword   | string  |              | Passwort für Abrufe über den WebHook                                          |
+| An PRTG gemeldete Laufwerke          | Drives         | string  |      []      | Auswahl der Laufwerke als JSON, `[]` = nur das Systemlaufwerk                 |
 
 Beispiel zum Setzen der Eigenschaften per Skript:  
 
@@ -169,10 +171,11 @@ Der Sensor liefert folgende Kanäle. Die Grenzwerte für Warnung und Fehler sind
 | Process Count                                                   | Anzahl der Prozesse des Systems                                                |
 | System RAM Physical/Pagefile/Virtual Free                       | Freier Arbeitsspeicher in Prozent                                              |
 | System CPU AVG, System CPU …                                    | Mittlere Auslastung bzw. Auslastung je CPU-Kern in Prozent                     |
-| Disk …, Disk … Free                                             | Freier Speicherplatz je Laufwerk in Prozent bzw. Byte                          |
+| Disk …, Disk … Free                                             | Freier Speicherplatz je ausgewähltem Laufwerk in Prozent bzw. Byte             |
 
 PRTG erlaubt höchstens 50 Kanäle je Sensor. Die einzelnen CPU-Kerne werden deshalb nur geliefert, solange diese Grenze nicht überschritten wird; der Mittelwert `System CPU AVG` immer.  
-Kanäle, die Symcon nicht mehr liefert (z.B. ein entferntes Laufwerk), bleiben in PRTG bestehen und können dort gelöscht werden.  
+Welche Laufwerke gemeldet werden, wird in der Instanz unter `Symcon-Sensor in PRTG` ausgewählt. Ab Werk ist nur das Systemlaufwerk aktiv (Windows: Laufwerk aus `%SystemDrive%`, sonst `/`). Ist es nicht erkennbar, werden alle Laufwerke gemeldet. Nach dem Speichern einer Auswahl müssen neu hinzugekommene Laufwerke dort aktiviert werden.  
+Kanäle, die Symcon nicht mehr liefert (z.B. ein abgewähltes oder entferntes Laufwerk), bleiben in PRTG bestehen und können dort gelöscht werden.  
 
 ### Graphen über den WebHook abrufen
 

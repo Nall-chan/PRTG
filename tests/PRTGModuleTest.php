@@ -55,6 +55,20 @@ class PRTGModuleTest extends TestCase
     }
 
     /**
+     * Der IO zeigt den PRTG-Server auch im inaktiven Zustand an, ohne Pfad und Zugangsdaten.
+     */
+    public function testIOSummaryShowsHostWhenInactive(): void
+    {
+        $IO = IPS_CreateInstance(self::IOID);
+        IPS_ApplyChanges($IO);
+        $this->assertSame('', IPS_GetObject($IO)['ObjectSummary']);
+        IPS_SetProperty($IO, 'Host', 'https://user:secret@prtg.example:8443/prtg/');
+        IPS_ApplyChanges($IO);
+        $this->assertSame(IS_INACTIVE, IPS_GetInstance($IO)['InstanceStatus']);
+        $this->assertSame('https://prtg.example:8443', IPS_GetObject($IO)['ObjectSummary']);
+    }
+
+    /**
      * B8: Der Konfigurator zeigt den PRTG-Server des IO ohne Pfad und Zugangsdaten an.
      */
     public function testConfiguratorSummaryShowsHostOfIO(): void
@@ -313,5 +327,58 @@ class PRTGModuleTest extends TestCase
         $Filter = '.*"objid":12[,}].*';
         $this->assertSame(1, preg_match('/' . $Filter . '/', json_encode(['objid' => 12, 'DataID' => '{45829008-026B-401E-829F-8384DD27619A}'])));
         $this->assertSame(0, preg_match('/' . $Filter . '/', json_encode(['objid' => 1234, 'DataID' => '{45829008-026B-401E-829F-8384DD27619A}'])));
+    }
+
+    /**
+     * Symcon-Sensor: Ab Werk nur das Systemlaufwerk, danach genau die gespeicherte Auswahl.
+     */
+    public function testActiveDrives(): void
+    {
+        $IO = IPS\InstanceManager::getInstanceInterface(IPS_CreateInstance(self::IOID));
+        $Get = new ReflectionMethod($IO, 'GetActiveDrives');
+        $Drive = fn (string $Letter, string $Label = ''): array => ['LETTER' => $Letter, 'LABEL' => $Label, 'TOTAL' => 10, 'FREE' => 5];
+        $System = getenv('SystemDrive') ?: 'C:';
+        $Windows = [$Drive('q:\\'), $Drive(strtolower($System) . '\\', 'System')];
+        $this->assertSame([strtolower($System) . '\\'], $Get->invoke($IO, $Windows, [], 'Windows'));
+        $this->assertSame(['/'], $Get->invoke($IO, [$Drive('/boot'), $Drive('/')], [], 'Raspberry Pi'));
+        // Ausgabe von Symcon 10.0 unter Docker (gekürzt)
+        $Docker = [$Drive('/', 'overlay'), $Drive('/dev', 'tmpfs'), $Drive('/dev/shm', 'shm'), $Drive('/var/lib/symcon', '/dev/mapper/ubuntu--vg-ubuntu--lv')];
+        $this->assertSame(['/'], $Get->invoke($IO, $Docker, [], 'Ubuntu (Docker)'));
+        // Nicht erkannt: alle.
+        $this->assertSame(['/data', '/boot'], $Get->invoke($IO, [$Drive('/data'), $Drive('/boot')], [], 'Ubuntu (Docker)'));
+        // Gespeicherte Auswahl, auch wenn alles abgewählt ist.
+        $this->assertSame(['q:\\'], $Get->invoke($IO, $Windows, [['Active' => true, 'Letter' => 'q:\\'], ['Active' => false, 'Letter' => 'c:\\']], 'Windows'));
+        $this->assertSame([], $Get->invoke($IO, $Windows, [['Active' => false, 'Letter' => 'c:\\']], 'Windows'));
+    }
+
+    /**
+     * Symcon-Sensor: Laufwerksliste im Formular, NUMDRIVES und leere Laufwerke fehlen, gespeicherte bleiben erhalten.
+     */
+    public function testDriveListInForm(): void
+    {
+        $IO = IPS\InstanceManager::getInstanceInterface(IPS_CreateInstance(self::IOID));
+        $Values = new ReflectionMethod($IO, 'GetDriveFormValues');
+        $Info = [
+            ['LETTER' => 'c:\\', 'LABEL' => 'System', 'TOTAL' => 100 * 1024 ** 3, 'FREE' => 5],
+            ['LETTER' => 'e:\\', 'LABEL' => '', 'TOTAL' => 0, 'FREE' => 0],
+            ['LETTER' => '/dev', 'LABEL' => 'tmpfs', 'TOTAL' => 67108864, 'FREE' => 67108864],
+            'NUMDRIVES' => 2
+        ];
+        $Rows = $Values->invoke($IO, $Info, [['Active' => false, 'Letter' => 'c:\\'], ['Active' => true, 'Letter' => 'x:\\']]);
+        $this->assertSame(['Active' => false, 'Letter' => 'c:\\', 'Label' => 'System', 'Size' => '100 GB'], $Rows[0]);
+        $this->assertSame('64 MB', $Rows[1]['Size']);
+        $this->assertSame(['x:\\', true], [$Rows[2]['Letter'], $Rows[2]['Active']]);
+        $this->assertCount(3, $Rows);
+
+        $Form = json_decode(file_get_contents(dirname(__DIR__) . '/PRTGIO/form.json'), true);
+        $Panel = array_values(array_filter($Form['elements'], fn (array $Element): bool => ($Element['name'] ?? '') == 'SensorPanel'));
+        $List = $Panel[0]['items'][0];
+        $this->assertSame('Drives', $List['name']);
+        // Ohne "save" ginge das Laufwerk beim Speichern in der Konsole verloren.
+        foreach ($List['columns'] as $Column) {
+            if (in_array($Column['name'], ['Active', 'Letter'])) {
+                $this->assertTrue(isset($Column['edit']) || ($Column['save'] ?? false));
+            }
+        }
     }
 }

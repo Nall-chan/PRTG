@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 eval('declare(strict_types=1);namespace PRTGIO {?>' . file_get_contents(__DIR__ . '/../libs/helper/BufferHelper.php') . '}');
 eval('declare(strict_types=1);namespace PRTGIO {?>' . file_get_contents(__DIR__ . '/../libs/helper/DebugHelper.php') . '}');
+require_once __DIR__ . '/../libs/PRTGServerAddress.php';
 
 /*
  * @addtogroup prtg
@@ -41,6 +42,7 @@ class PRTGIO extends IPSModuleStrict
 {
     use \PRTGIO\BufferHelper;
     use \PRTGIO\DebugHelper;
+    use \prtg\ServerAddress;
 
     public const isConnected = IS_ACTIVE;
     public const isInActive = IS_INACTIVE;
@@ -125,6 +127,8 @@ class PRTGIO extends IPSModuleStrict
         // Basic-Auth für Abrufe über den WebHook (Symcon-Sensor, Graphen); leer = ohne Anmeldung.
         $this->RegisterPropertyString('HookUsername', '');
         $this->RegisterPropertyString('HookPassword', '');
+        // Laufwerke des Symcon-Sensors; leere Liste = Werkseinstellung (nur das Systemlaufwerk).
+        $this->RegisterPropertyString('Drives', '[]');
         $this->RegisterAttributeString('ConsumerAddress', 'Invalid');
         $this->Url = '';
         $this->Hash = '';
@@ -150,11 +154,12 @@ class PRTGIO extends IPSModuleStrict
         $this->RegisterHook('PRTG' . $this->InstanceID);
 
         parent::ApplyChanges();
+        // Unabhängig vom Zustand der Verbindung, auch wenn die Instanz inaktiv ist.
+        $this->SetSummary($this->GetServerAddress($this->ReadPropertyString('Host')));
         if (IPS_GetKernelRunlevel() != KR_READY) {
             return;
         }
         if ($this->CheckHost()) {
-            $this->SetSummary($this->Url);
             if (!$this->GetConsumerAddress()) {
                 $this->SetStatus(self::$http_error[501][1]);
                 return;
@@ -163,7 +168,6 @@ class PRTGIO extends IPSModuleStrict
                 return;
             }
         } else {
-            $this->SetSummary('');
             return;
         }
     }
@@ -256,7 +260,7 @@ class PRTGIO extends IPSModuleStrict
     /**
      * GetConfigurationForm
      *
-     * Ergänzt das Formular um die Adresse des Ereignis-WebHooks.
+     * Ergänzt das Formular um die Adresse des Ereignis-WebHooks und die Laufwerke des Symcon-Sensors.
      *
      * @return string Formular als JSON
      */
@@ -266,6 +270,17 @@ class PRTGIO extends IPSModuleStrict
         if ($this->GetStatus() == IS_CREATING) {
             return json_encode($Form);
         }
+        foreach ($Form['elements'] as &$Element) {
+            if (($Element['name'] ?? '') == 'SensorPanel') {
+                foreach ($Element['items'] as &$Item) {
+                    if (($Item['name'] ?? '') == 'Drives') {
+                        $Item['values'] = $this->GetDriveFormValues(Sys_GetHardDiskInfo(), $this->GetDriveSelection());
+                    }
+                }
+                unset($Item);
+            }
+        }
+        unset($Element);
         if (IPS_GetOption('NATSupport')) {
             if (IPS_GetOption('NATPublicIP') == '') {
                 if ($this->ReadPropertyString('ReturnIP') == '') {
@@ -559,9 +574,10 @@ class PRTGIO extends IPSModuleStrict
         }
         $Channels[] = ['channel' => 'System RAM Pagefile Free', 'value' => $MemoryInfo['AVAILPAGEFILE'] / $MemoryInfo['TOTALPAGEFILE'] * 100, 'float' => 1, 'unit' => 'Percent', 'limitminwarning' => 20, 'limitminerror' => 5, 'limitmode' => 1];
         $Channels[] = ['channel' => 'System RAM Virtual Free', 'value' => $MemoryInfo['AVAILVIRTUAL'] / $MemoryInfo['TOTALVIRTUAL'] * 100, 'float' => 1, 'unit' => 'Percent', 'limitminwarning' => 20, 'limitminerror' => 5, 'limitmode' => 1];
-        $Drives = Sys_GetHardDiskInfo();
+        $Drives = $this->FilterDrives(Sys_GetHardDiskInfo());
+        $ActiveDrives = $this->GetActiveDrives($Drives, $this->GetDriveSelection(), IPS_GetKernelPlatform());
         foreach ($Drives as $Value) {
-            if ($Value['TOTAL'] == 0) {
+            if (!in_array($Value['LETTER'], $ActiveDrives, true)) {
                 continue;
             }
             if ($Value['LABEL'] == '') {
@@ -588,6 +604,86 @@ class PRTGIO extends IPSModuleStrict
         }
         $Result = ['prtg' => ['error' => 0, 'result' => array_slice($Channels, 0, self::SensorMaxChannels)]];
         return json_encode($Result);
+    }
+
+    /**
+     * Liefert die gespeicherte Auswahl der Laufwerke.
+     *
+     * @return array Zeilen mit Letter und Active, leer = Werkseinstellung
+     */
+    private function GetDriveSelection(): array
+    {
+        $Selection = json_decode($this->ReadPropertyString('Drives'), true);
+        return is_array($Selection) ? $Selection : [];
+    }
+
+    /**
+     * Entfernt Einträge ohne Größe (z.B. leere Wechsellaufwerke) und die Anzahl (NUMDRIVES).
+     *
+     * @param array $Drives Ergebnis von Sys_GetHardDiskInfo
+     *
+     * @return array Laufwerke mit LETTER, LABEL, TOTAL und FREE
+     */
+    private function FilterDrives(array $Drives): array
+    {
+        return array_values(array_filter($Drives, fn (mixed $Drive): bool => is_array($Drive) && ($Drive['TOTAL'] > 0)));
+    }
+
+    /**
+     * Liefert die Laufwerke, die an PRTG gemeldet werden.
+     * Ist noch keine Auswahl gespeichert, ist das nur das Systemlaufwerk.
+     *
+     * @param array $Drives Laufwerke aus FilterDrives
+     * @param array $Selection Gespeicherte Auswahl
+     * @param string $Platform Ergebnis von IPS_GetKernelPlatform
+     *
+     * @return string[] LETTER der Laufwerke
+     */
+    private function GetActiveDrives(array $Drives, array $Selection, string $Platform): array
+    {
+        if (count($Selection)) {
+            return array_column(array_filter($Selection, fn (array $Row): bool => $Row['Active']), 'Letter');
+        }
+        $Letters = array_column($Drives, 'LETTER');
+        if ($Platform == 'Windows') {
+            $SystemDrive = strtolower(getenv('SystemDrive') ?: 'C:');
+            $Active = array_filter($Letters, fn (string $Letter): bool => rtrim(strtolower($Letter), '\\/') == $SystemDrive);
+        } else {
+            // Unter Linux steht der Einhängepunkt in LETTER und das Gerät bzw. Dateisystem in LABEL.
+            $Active = array_filter($Letters, fn (string $Letter): bool => $Letter == '/');
+        }
+        // Systemlaufwerk nicht erkannt: alle melden, damit keine Überwachung unbemerkt ausfällt.
+        return count($Active) ? array_values($Active) : $Letters;
+    }
+
+    /**
+     * Liefert die Zeilen der Laufwerksliste im Formular: alle vorhandenen Laufwerke und
+     * gespeicherte, die gerade fehlen (sonst ginge deren Auswahl beim Speichern verloren).
+     *
+     * @param array $Drives Ergebnis von Sys_GetHardDiskInfo
+     * @param array $Selection Gespeicherte Auswahl
+     *
+     * @return array Zeilen der Liste
+     */
+    private function GetDriveFormValues(array $Drives, array $Selection): array
+    {
+        $Drives = $this->FilterDrives($Drives);
+        $ActiveDrives = $this->GetActiveDrives($Drives, $Selection, IPS_GetKernelPlatform());
+        $Values = [];
+        foreach ($Drives as $Drive) {
+            $Values[] = [
+                'Active' => in_array($Drive['LETTER'], $ActiveDrives, true),
+                'Letter' => $Drive['LETTER'],
+                'Label'  => $Drive['LABEL'],
+                'Size'   => $Drive['TOTAL'] < 1024 ** 3 ? round($Drive['TOTAL'] / 1024 ** 2) . ' MB' : round($Drive['TOTAL'] / 1024 ** 3) . ' GB'
+            ];
+        }
+        foreach ($Selection as $Row) {
+            if (!in_array($Row['Letter'], array_column($Drives, 'LETTER'), true)) {
+                $Values[] = ['Active' => $Row['Active'], 'Letter' => $Row['Letter'], 'Label' => $this->Translate('Not available'), 'Size' => ''];
+            }
+        }
+        return $Values;
     }
 
     /**

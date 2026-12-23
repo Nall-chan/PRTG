@@ -50,6 +50,24 @@ class PRTGChannelValueTest extends TestCase
             'V (anodot)'                                 => ['3.29 V', 3.29, ChannelValue::KindNumeric, 3.29, 'V'],
             'Wertetabelle (anodot)'                      => ['Normal', 1, ChannelValue::KindText, 'Normal', ''],
             'Wertetabelle mehrere Wörter (KB)'           => ['Reservoir Level OK', 1, ChannelValue::KindText, 'Reservoir Level OK', ''],
+            // Skalierte SNMP-Kanäle: Rohwert ×10 bzw. Dauer in 1/100 s (live, deutsch, Sensor „SNMP APC USV Zustand“)
+            '°C skaliert ×10 (live)'                     => ['24,3 °C', 243, ChannelValue::KindNumeric, 24.3, '°C'],
+            '°C skaliert ×10, englisch'                  => ['24.3 °C', 243, ChannelValue::KindNumeric, 24.3, '°C'],
+            '°C skaliert ×10, negativ'                   => ['-5,6 °C', -56, ChannelValue::KindNumeric, -5.6, '°C'],
+            'VDC skaliert ×10 (live)'                    => ['27,5 VDC', 275, ChannelValue::KindNumeric, 27.5, 'VDC'],
+            'VAC skaliert ×10 (live)'                    => ['233,2 VAC', 2332, ChannelValue::KindNumeric, 233.2, 'VAC'],
+            'Hz skaliert ×10 (live)'                     => ['50 Hz', 500, ChannelValue::KindNumeric, 50.0, 'Hz'],
+            '% skaliert ×10, Anzeige gerundet (live)'    => ['21 %', 208, ChannelValue::KindPercent, 20.8, '%'],
+            'V skaliert ×100'                            => ['3,29 V', 329, ChannelValue::KindNumeric, 3.29, 'V'],
+            'Dauer in 1/100 s (live)'                    => ['1 Std. 18 Min.', 468000, ChannelValue::KindDuration, 4680, 'Min.'],
+            'Dauer in 1/100 s, nur Tage (live)'          => ['452 Tg.', 3906754260, ChannelValue::KindDuration, 39067543, 'Tg.'],
+            // Unskalierte Werte bleiben unverändert
+            'Dauer in Sekunden, nur Tage'                => ['452 Tg.', 39067587, ChannelValue::KindDuration, 39067587, 'Tg.'],
+            'Dauer in Sekunden, nur Sekunden'            => ['45 Sek.', 45, ChannelValue::KindDuration, 45, 'Sek.'],
+            'Dauer 0'                                    => ['0 Sek.', 0, ChannelValue::KindDuration, 0, 'Sek.'],
+            'Dezimalkomma unskaliert'                    => ['3,29 V', 3.29, ChannelValue::KindNumeric, 3.29, 'V'],
+            'Tausenderpunkt unskaliert'                  => ['1.234 U/min', 1234, ChannelValue::KindNumeric, 1234.0, 'U/min'],
+            'Unbekannte Größenordnung bleibt Rohwert'    => ['1,5 Mio', 1500000, ChannelValue::KindNumeric, 1500000.0, 'Mio'],
             'Zahl ohne Einheit'                          => ['42', 42, ChannelValue::KindText, '42', ''],
         ];
     }
