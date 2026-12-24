@@ -5,6 +5,7 @@ declare(strict_types=1);
 eval('declare(strict_types=1);namespace PRTGConfigurator {?>' . file_get_contents(__DIR__ . '/../libs/helper/BufferHelper.php') . '}');
 eval('declare(strict_types=1);namespace PRTGConfigurator {?>' . file_get_contents(__DIR__ . '/../libs/helper/DebugHelper.php') . '}');
 require_once __DIR__ . '/../libs/PRTGServerAddress.php';
+require_once __DIR__ . '/../libs/PRTGRequest.php';
 
 /*
  * @addtogroup prtg
@@ -39,6 +40,8 @@ class PRTGConfigurator extends IPSModuleStrict
     use \PRTGConfigurator\BufferHelper;
     use \PRTGConfigurator\DebugHelper;
     use \prtg\ServerAddress;
+    use \prtg\PRTGRequest;
+    use \prtg\FormEdit;
 
     /**
      * Interne Funktion des SDK.
@@ -126,12 +129,12 @@ class PRTGConfigurator extends IPSModuleStrict
             $Sensors = $this->GetSensors();
             $Devices = $this->GetDevices();
         }
-        $InstanceIDListSensors = IPS_GetInstanceListByModuleID('{A37FD212-2E5B-4B65-83F2-956CB5BBB2FA}');
+        $InstanceIDListSensors = IPS_GetInstanceListByModuleID(\prtg\ModuleID::Sensor);
 
         $InstancesSensors = [];
         foreach ($InstanceIDListSensors as $InstanceIDSensor) {
             if (IPS_GetInstance($InstanceIDSensor)['ConnectionID'] == $IOID) {
-                $InstancesSensors[$InstanceIDSensor] = IPS_GetProperty($InstanceIDSensor, 'id');
+                $InstancesSensors[$InstanceIDSensor] = IPS_GetProperty($InstanceIDSensor, \prtg\Property::ObjectId);
             }
         }
 
@@ -149,9 +152,9 @@ class PRTGConfigurator extends IPSModuleStrict
             $Sensor['parent'] = $Sensor['parentid'];
             unset($Sensor['parentid']);
             $Sensor['create'] = [
-                'moduleID'      => '{A37FD212-2E5B-4B65-83F2-956CB5BBB2FA}',
+                'moduleID'      => \prtg\ModuleID::Sensor,
                 'configuration' => [
-                    'id' => $Sensor['objid']
+                    \prtg\Property::ObjectId => $Sensor['objid']
                 ],
                 'location'      => [$Sensor['device']]
             ];
@@ -170,11 +173,11 @@ class PRTGConfigurator extends IPSModuleStrict
             ];
         }
 
-        $InstanceIDListDevices = IPS_GetInstanceListByModuleID('{95C47F84-8DF2-4370-90BD-3ED34C65ED7B}');
+        $InstanceIDListDevices = IPS_GetInstanceListByModuleID(\prtg\ModuleID::Device);
         $InstancesDevices = [];
         foreach ($InstanceIDListDevices as $InstanceIDDevice) {
             if (IPS_GetInstance($InstanceIDDevice)['ConnectionID'] == $IOID) {
-                $InstancesDevices[$InstanceIDDevice] = IPS_GetProperty($InstanceIDDevice, 'id');
+                $InstancesDevices[$InstanceIDDevice] = IPS_GetProperty($InstanceIDDevice, \prtg\Property::ObjectId);
             }
         }
 
@@ -191,9 +194,9 @@ class PRTGConfigurator extends IPSModuleStrict
                 $Device['name'] = IPS_GetName($InstanceIDDevice);
             }
             $Device['create'] = [
-                'moduleID'      => '{95C47F84-8DF2-4370-90BD-3ED34C65ED7B}',
+                'moduleID'      => \prtg\ModuleID::Device,
                 'configuration' => [
-                    'id' => $Device['objid']
+                    \prtg\Property::ObjectId => $Device['objid']
                 ],
                 'location'      => [$Device['device']]
             ];
@@ -211,7 +214,7 @@ class PRTGConfigurator extends IPSModuleStrict
         }
 
         $Values = array_merge($Devices, $MissingDevices, $Sensors, $MissingSensors);
-        $Form['actions'][0]['values'] = $Values;
+        $this->SetFormField($Form, \prtg\FormField::Configuration, 'values', $Values);
         $this->SendDebug('FORM', json_encode($Form), 0);
         $this->SendDebug('FORM', json_last_error_msg(), 0);
         return json_encode($Form);
@@ -227,7 +230,7 @@ class PRTGConfigurator extends IPSModuleStrict
         $Result = $this->SendData('api/table.json', [
             'content' => 'sensors',
             'columns' => 'objid,device,name,parentid'
-        ]);
+        ], '', true);
 
         if (!array_key_exists('sensors', $Result)) {
             return [];
@@ -245,45 +248,12 @@ class PRTGConfigurator extends IPSModuleStrict
         $Result = $this->SendData('api/table.json', [
             'content' => 'devices',
             'columns' => 'objid,group,device'
-        ]);
+        ], '', true);
 
         if (!array_key_exists('devices', $Result)) {
             return [];
         }
         return $Result['devices'];
-    }
-
-    /**
-     * Sendet Eine Anfrage an den IO und liefert die Antwort.
-     *
-     * @param string $Uri       URI der Anfrage
-     * @param string[]  $QueryData Alle mit Allen GET-Parametern
-     * @param string $PostData  String mit POST Daten
-     *
-     * @return array Antwort ale Array
-     */
-    private function SendData(string $Uri, array $QueryData = [], string $PostData = ''): array
-    {
-        $this->SendDebug('Request Uri:', $Uri, 0);
-        $this->SendDebug('Request QueryData:', $QueryData, 0);
-        $this->SendDebug('Request PostData:', $PostData, 0);
-        $Data['DataID'] = '{963B49EF-64E6-4C70-8DA4-6699EF9B8CC5}';
-        $Data['Uri'] = $Uri;
-        $Data['QueryData'] = $QueryData;
-        $Data['PostData'] = $PostData;
-        $ResultString = @$this->SendDataToParent(json_encode($Data));
-        // ForwardData liefert im Fehlerfall einen leeren String. Entsteht beim Aufruf eine Ausgabe (Warnung), verwirft Symcon den Rückgabewert und liefert false.
-        $Result = is_string($ResultString) ? @unserialize($ResultString) : false;
-        if (!is_array($Result) || !array_key_exists('Error', $Result)) {
-            return [];
-        }
-        if ($Result['Error'] != 200) {
-            $this->SendDebug('Result Error', $Result, 0);
-            return [];
-        }
-        unset($Result['Error']);
-        $this->SendDebug('Result', $Result, 0);
-        return $Result;
     }
 
     /**
@@ -322,7 +292,7 @@ class PRTGConfigurator extends IPSModuleStrict
             // Beim Modul-Reload werden alle Instanzen neu erstellt; die Eigenschaften des IO sind dann
             // eventuell noch nicht lesbar. Die bisherige Zusammenfassung bleibt in dem Fall stehen,
             // die neue folgt mit IM_CHANGESTATUS/IM_CHANGESETTINGS des IO.
-            $Url = @IPS_GetProperty($this->ParentID, 'Host');
+            $Url = @IPS_GetProperty($this->ParentID, \prtg\Property::Host);
             if (!is_string($Url)) {
                 return;
             }

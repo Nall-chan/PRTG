@@ -5,6 +5,8 @@ declare(strict_types=1);
 eval('declare(strict_types=1);namespace PRTGIO {?>' . file_get_contents(__DIR__ . '/../libs/helper/BufferHelper.php') . '}');
 eval('declare(strict_types=1);namespace PRTGIO {?>' . file_get_contents(__DIR__ . '/../libs/helper/DebugHelper.php') . '}');
 require_once __DIR__ . '/../libs/PRTGServerAddress.php';
+require_once __DIR__ . '/../libs/PRTGConstants.php';
+require_once __DIR__ . '/../libs/PRTGNotification.php';
 
 /*
  * @addtogroup prtg
@@ -43,6 +45,7 @@ class PRTGIO extends IPSModuleStrict
     use \PRTGIO\BufferHelper;
     use \PRTGIO\DebugHelper;
     use \prtg\ServerAddress;
+    use \prtg\FormEdit;
 
     public const isConnected = IS_ACTIVE;
     public const isInActive = IS_INACTIVE;
@@ -58,6 +61,18 @@ class PRTGIO extends IPSModuleStrict
 
     /** @var int Zeichen einer unerwarteten Antwort, die in der Fehlermeldung stehen */
     private const AnswerExcerptLength = 100;
+
+    /** Content-Type der Anfragen an die API bzw. an Formulare der Weboberfläche von PRTG. */
+    private const ContentJson = 'application/json; charset=UTF-8';
+    private const ContentForm = 'application/x-www-form-urlencoded';
+
+    /** Wert des Attributs ConsumerAddress, solange die Adresse des Ereignis-WebHooks nicht ermittelt werden konnte. */
+    private const InvalidAddress = 'Invalid';
+
+    /** Zeitlimit einer Anfrage an PRTG in Sekunden: Standardwert und Grenzen des Formulars. */
+    private const DefaultTimeout = 5;
+    private const MinTimeout = 1;
+    private const MaxTimeout = 60;
 
     /**
      * Technischer Grund der letzten Anfrage: HTTP-Code, Dauer und ggf. cURL-Fehler (nur innerhalb eines Aufrufs gültig).
@@ -124,22 +139,26 @@ class PRTGIO extends IPSModuleStrict
     public function Create(): void
     {
         parent::Create();
-        $this->RegisterPropertyBoolean('Open', false);
-        $this->RegisterPropertyString('Host', 'http://');
-        $this->RegisterPropertyString('Username', '');
-        $this->RegisterPropertyString('Password', '');
-        $this->RegisterPropertyBoolean('NoCertCheck', false);
-        $this->RegisterPropertyBoolean('NoPeerVerify', false);
-        $this->RegisterPropertyBoolean('NoHostVerify', false);
-        $this->RegisterPropertyString('ReturnIP', '');
-        $this->RegisterPropertyInteger('ReturnPort', 3777);
-        $this->RegisterPropertyBoolean('ReturnProtocol', false);
+        $this->RegisterPropertyBoolean(\prtg\Property::Open, false);
+        $this->RegisterPropertyString(\prtg\Property::Host, 'http://');
+        $this->RegisterPropertyString(\prtg\Property::Username, '');
+        $this->RegisterPropertyString(\prtg\Property::Password, '');
+        $this->RegisterPropertyBoolean(\prtg\Property::NoCertCheck, false);
+        $this->RegisterPropertyBoolean(\prtg\Property::NoPeerVerify, false);
+        $this->RegisterPropertyBoolean(\prtg\Property::NoHostVerify, false);
+        $this->RegisterPropertyString(\prtg\Property::ReturnIP, '');
+        $this->RegisterPropertyInteger(\prtg\Property::ReturnPort, 3777);
+        $this->RegisterPropertyBoolean(\prtg\Property::ReturnProtocol, false);
         // Basic-Auth für Abrufe über den WebHook (Symcon-Sensor, Graphen); leer = ohne Anmeldung.
-        $this->RegisterPropertyString('HookUsername', '');
-        $this->RegisterPropertyString('HookPassword', '');
+        $this->RegisterPropertyString(\prtg\Property::HookUsername, '');
+        $this->RegisterPropertyString(\prtg\Property::HookPassword, '');
+        // Auch Ereignisse von PRTG (POST) erfordern die Anmeldung; die Ereignis-URL enthält dann die Zugangsdaten.
+        $this->RegisterPropertyBoolean(\prtg\Property::HookProtectEvents, false);
         // Laufwerke des Symcon-Sensors; leere Liste = Werkseinstellung (nur das Systemlaufwerk).
-        $this->RegisterPropertyString('Drives', '[]');
-        $this->RegisterAttributeString('ConsumerAddress', 'Invalid');
+        $this->RegisterPropertyString(\prtg\Property::Drives, '[]');
+        // Zeitlimit einer Anfrage an PRTG in Sekunden.
+        $this->RegisterPropertyInteger(\prtg\Property::Timeout, self::DefaultTimeout);
+        $this->RegisterAttributeString(\prtg\Attribute::ConsumerAddress, self::InvalidAddress);
         $this->Url = '';
         $this->Hash = '';
         $this->State = self::isInActive;
@@ -165,7 +184,7 @@ class PRTGIO extends IPSModuleStrict
 
         parent::ApplyChanges();
         // Unabhängig vom Zustand der Verbindung, auch wenn die Instanz inaktiv ist.
-        $this->SetSummary($this->GetServerAddress($this->ReadPropertyString('Host')));
+        $this->SetSummary($this->GetServerAddress($this->ReadPropertyString(\prtg\Property::Host)));
         if (IPS_GetKernelRunlevel() != KR_READY) {
             return;
         }
@@ -197,7 +216,7 @@ class PRTGIO extends IPSModuleStrict
     {
         switch ($Message) {
             case IPS_KERNELSTARTED:
-                IPS_RequestAction($this->InstanceID, 'KernelReady', true);
+                IPS_RequestAction($this->InstanceID, \prtg\Action::KernelReady, true);
                 break;
         }
     }
@@ -213,10 +232,126 @@ class PRTGIO extends IPSModuleStrict
      */
     public function RequestAction(string $Ident, mixed $Value): void
     {
-        if ($Ident == 'KernelReady') {
+        if ($Ident == \prtg\Action::KernelReady) {
             $this->KernelReady();
             return;
         }
+    }
+
+    /**
+     * CheckNotification
+     *
+     * IPS Instanz-Funktion PRTG_CheckNotification
+     * Prüft, ob in PRTG eine Benachrichtigungsvorlage mit der URL des Ereignis-WebHooks existiert,
+     * ob sie richtig eingestellt ist und ob Trigger der obersten Gruppe sie verwenden.
+     * Im Fehlerfall wird eine Fehlermeldung ausgegeben (der Aufrufer erhält false).
+     *
+     * @return string Ergebnis der Prüfung als Text
+     */
+    public function CheckNotification(): string
+    {
+        if ($this->State != self::isConnected) {
+            echo $this->Translate('PRTG not reachable') . PHP_EOL;
+            return '';
+        }
+        $ConsumerAddress = $this->ReadAttributeString(\prtg\Attribute::ConsumerAddress);
+        if ($ConsumerAddress == self::InvalidAddress) {
+            echo $this->Translate('Couldn\'t determine webhook') . PHP_EOL;
+            return '';
+        }
+        $EventUrl = $this->GetEventUrl($ConsumerAddress);
+        $List = json_decode($this->RequestRaw('api/table.json', ['content' => 'notifications', 'columns' => 'objid,name']), true);
+        if (!is_array($List) || !isset($List['notifications'])) {
+            echo $this->Translate('The notification templates could not be read from PRTG.') . ' (' . $this->RequestDetail . ')' . PHP_EOL;
+            return '';
+        }
+        $Triggers = json_decode($this->RequestRaw('api/table.json', ['content' => 'triggers', 'id' => 0, 'columns' => 'content,objid']), true);
+        $Lines = [sprintf($this->Translate('Event hook: %s'), \prtg\Notification::MaskUrl($EventUrl))];
+        $Unreadable = 0;
+        $Templates = $this->FindNotificationTemplates($List, $EventUrl, $Unreadable);
+        foreach ($Templates as $TemplateId => $Template) {
+            $Problems = \prtg\Notification::GetProblems($Template, $EventUrl);
+            $Lines[] = '';
+            $Lines[] = sprintf($this->Translate('Notification template "%s" (ID %d): %s'), $Template['Name'], $TemplateId, $this->Translate(count($Problems) ? 'Faulty' : 'OK'));
+            foreach ($Problems as $Problem) {
+                $Lines[] = '- ' . $this->Translate($Problem);
+            }
+            if (!is_array($Triggers)) {
+                $Lines[] = '- ' . $this->Translate('The triggers could not be read from PRTG.');
+                continue;
+            }
+            $Count = \prtg\Notification::CountTriggers($Triggers, $TemplateId);
+            if ($Count > 0) {
+                $Lines[] = sprintf($this->Translate('Triggers of the root group using this template: %d'), $Count);
+            } else {
+                $Lines[] = '- ' . $this->Translate('No trigger of the root group uses this template. Triggers of groups, devices and sensors are not checked.');
+            }
+        }
+        if (count($Templates) == 0) {
+            $Lines[] = '';
+            $Lines[] = $this->Translate('No notification template with this URL found in PRTG.');
+        }
+        if ($Unreadable > 0) {
+            $Lines[] = '';
+            $Lines[] = sprintf($this->Translate('Notification templates which could not be read (missing rights of the PRTG user?): %d'), $Unreadable);
+        }
+        return implode(PHP_EOL, $Lines);
+    }
+
+    /**
+     * CreateNotification
+     *
+     * IPS Instanz-Funktion PRTG_CreateNotification
+     * Legt in PRTG eine Benachrichtigungsvorlage mit der URL des Ereignis-WebHooks an (HTTP-Aktion, POST).
+     * Gibt es schon eine Vorlage mit dieser URL, wird nichts angelegt. Trigger werden nicht angelegt.
+     * Im Fehlerfall wird eine Fehlermeldung ausgegeben (der Aufrufer erhält false).
+     *
+     * @return string Ergebnis als Text
+     */
+    public function CreateNotification(): string
+    {
+        if ($this->State != self::isConnected) {
+            echo $this->Translate('PRTG not reachable') . PHP_EOL;
+            return '';
+        }
+        $ConsumerAddress = $this->ReadAttributeString(\prtg\Attribute::ConsumerAddress);
+        if ($ConsumerAddress == self::InvalidAddress) {
+            echo $this->Translate('Couldn\'t determine webhook') . PHP_EOL;
+            return '';
+        }
+        $EventUrl = $this->GetEventUrl($ConsumerAddress);
+        $Query = ['content' => 'notifications', 'columns' => 'objid,name'];
+        $List = json_decode($this->RequestRaw('api/table.json', $Query), true);
+        if (!is_array($List) || !isset($List['notifications'])) {
+            echo $this->Translate('The notification templates could not be read from PRTG.') . ' (' . $this->RequestDetail . ')' . PHP_EOL;
+            return '';
+        }
+        $Unreadable = 0;
+        $Templates = $this->FindNotificationTemplates($List, $EventUrl, $Unreadable);
+        if ($Unreadable > 0) {
+            // Ohne Leserecht lässt sich nicht ausschließen, dass es die Vorlage schon gibt.
+            echo sprintf($this->Translate('Notification templates which could not be read (missing rights of the PRTG user?): %d'), $Unreadable) . PHP_EOL;
+            return '';
+        }
+        if (count($Templates) > 0) {
+            return sprintf($this->Translate('Nothing created: The notification template "%s" (ID %d) already uses this URL.'), current($Templates)['Name'], key($Templates));
+        }
+        $Name = 'Symcon (ID ' . $this->InstanceID . ')';
+        $HttpCode = 0;
+        $this->SendRequest($this->CreateQueryURL('editsettings', []), $HttpCode, http_build_query(\prtg\Notification::GetCreateData($Name, $EventUrl)), false, self::ContentForm);
+        // PRTG meldet einen Erfolg nicht eindeutig, deshalb die Vorlage erneut suchen und prüfen.
+        $List = json_decode($this->RequestRaw('api/table.json', $Query), true);
+        $Templates = is_array($List) ? $this->FindNotificationTemplates($List, $EventUrl, $Unreadable) : [];
+        if (count($Templates) == 0) {
+            echo $this->Translate('The notification template could not be created in PRTG (missing rights of the PRTG user?).') . ' (' . $this->RequestDetail . ')' . PHP_EOL;
+            return '';
+        }
+        $Lines = [sprintf($this->Translate('Notification template "%s" (ID %d) created in PRTG.'), current($Templates)['Name'], key($Templates))];
+        foreach (\prtg\Notification::GetProblems(current($Templates), $EventUrl) as $Problem) {
+            $Lines[] = '- ' . $this->Translate($Problem);
+        }
+        $Lines[] = $this->Translate('Triggers are not created: Add this template to the triggers in PRTG.');
+        return implode(PHP_EOL, $Lines);
     }
 
     /**
@@ -280,35 +415,20 @@ class PRTGIO extends IPSModuleStrict
         if ($this->GetStatus() == IS_CREATING) {
             return json_encode($Form);
         }
-        foreach ($Form['elements'] as &$Element) {
-            if (($Element['name'] ?? '') == 'SensorPanel') {
-                foreach ($Element['items'] as &$Item) {
-                    if (($Item['name'] ?? '') == 'Drives') {
-                        $Item['values'] = $this->GetDriveFormValues(Sys_GetHardDiskInfo(), $this->GetDriveSelection());
-                    }
-                }
-                unset($Item);
-            }
+        $this->SetFormField($Form, \prtg\Property::Drives, 'values', $this->GetDriveFormValues(Sys_GetHardDiskInfo(), $this->GetDriveSelection()));
+        $ConsumerAddress = $this->ReadAttributeString(\prtg\Attribute::ConsumerAddress);
+        $Error = '';
+        if (IPS_GetOption('NATSupport') && (IPS_GetOption('NATPublicIP') == '') && ($this->ReadPropertyString(\prtg\Property::ReturnIP) == '')) {
+            $Error = 'NAT support is active, but no public address is set.';
+        } elseif (($ConsumerAddress == self::InvalidAddress) && $this->ReadPropertyBoolean(\prtg\Property::Open)) {
+            $Error = 'Couldn\'t determine webhook';
         }
-        unset($Element);
-        if (IPS_GetOption('NATSupport')) {
-            if (IPS_GetOption('NATPublicIP') == '') {
-                if ($this->ReadPropertyString('ReturnIP') == '') {
-                    $Form['actions'][1]['visible'] = true;
-                    $Form['actions'][1]['popup']['items'][0]['caption'] = $this->Translate('Error');
-                    $Form['actions'][1]['popup']['items'][1]['caption'] = $this->Translate('NAT support is active, but no public address is set.');
-                }
-            }
+        if ($Error != '') {
+            $this->SetFormField($Form, \prtg\FormField::ErrorPopup, 'visible', true);
+            $this->SetFormField($Form, \prtg\FormField::ErrorTitle, 'caption', $this->Translate('Error'));
+            $this->SetFormField($Form, \prtg\FormField::ErrorText, 'caption', $this->Translate($Error));
         }
-        $ConsumerAddress = $this->ReadAttributeString('ConsumerAddress');
-        if (!$Form['actions'][1]['visible']) {
-            if (($ConsumerAddress == 'Invalid') && ($this->ReadPropertyBoolean('Open'))) {
-                $Form['actions'][1]['visible'] = true;
-                $Form['actions'][1]['popup']['items'][0]['caption'] = $this->Translate('Error');
-                $Form['actions'][1]['popup']['items'][1]['caption'] = $this->Translate('Couldn\'t determine webhook');
-            }
-        }
-        $Form['actions'][0]['items'][1]['caption'] = $this->Translate($ConsumerAddress);
+        $this->SetFormField($Form, \prtg\FormField::EventHook, 'caption', ($ConsumerAddress == self::InvalidAddress) ? $this->Translate($ConsumerAddress) : $this->GetEventUrl($ConsumerAddress));
         return json_encode($Form);
     }
 
@@ -329,16 +449,16 @@ class PRTGIO extends IPSModuleStrict
             echo 'Webhook available.';
             return;
         }
+        if (!$this->IsHookRequestAllowed((string) $_SERVER['REQUEST_METHOD'])) {
+            // PRTG sendet die Zugangsdaten aus der URL der HTTP-Aktion erst nach dieser Aufforderung.
+            header('WWW-Authenticate: Basic realm="Symcon PRTG"');
+            header('HTTP/1.0 401 Unauthorized');
+            header('Content-type: text/plain');
+            echo 'Unauthorized';
+            return;
+        }
         switch ($_SERVER['REQUEST_METHOD']) {
             case 'GET':
-                // Ereignisse (POST) bleiben ohne Anmeldung: PRTG sendet bei der HTTP-Aktion keine Zugangsdaten.
-                if (!$this->CheckHookAuth()) {
-                    header('WWW-Authenticate: Basic realm="Symcon PRTG"');
-                    header('HTTP/1.0 401 Unauthorized');
-                    header('Content-type: text/plain');
-                    echo 'Unauthorized';
-                    return;
-                }
                 if (isset($_GET['graph'])) {
                     $Type = match ($_GET['graph']) {
                         'png'   => self::GraphPNG,
@@ -381,7 +501,7 @@ class PRTGIO extends IPSModuleStrict
                 $Data = explode("\r\n", rawurldecode(file_get_contents('php://input')));
                 $this->SendDebug('PRTG EVENT', $Data, 0);
                 foreach ($Data as $ObjId) {
-                    $Sensor = ['objid' => (int) $ObjId, 'DataID' => '{45829008-026B-401E-829F-8384DD27619A}'];
+                    $Sensor = ['objid' => (int) $ObjId, 'DataID' => \prtg\DataID::ToChildren];
                     $this->SendDataToChildren(json_encode($Sensor));
                 }
                 break;
@@ -424,23 +544,23 @@ class PRTGIO extends IPSModuleStrict
      */
     private function GetConsumerAddress(): bool
     {
-        $Port = $this->ReadPropertyInteger('ReturnPort');
-        $Protocol = $this->ReadPropertyBoolean('ReturnProtocol') ? 'https' : 'http';
+        $Port = $this->ReadPropertyInteger(\prtg\Property::ReturnPort);
+        $Protocol = $this->ReadPropertyBoolean(\prtg\Property::ReturnProtocol) ? 'https' : 'http';
         if (IPS_GetOption('NATSupport')) {
-            $ip = $this->ReadPropertyString('ReturnIP');
+            $ip = $this->ReadPropertyString(\prtg\Property::ReturnIP);
             if ($ip == '') {
                 $ip = IPS_GetOption('NATPublicIP');
                 if ($ip == '') {
                     $this->SendDebug('NAT enabled ConsumerAddress', 'Invalid', 0);
-                    $this->UpdateFormField('EventHook', 'caption', $this->Translate('NATPublicIP is missing in special switches!'));
-                    $this->WriteAttributeString('ConsumerAddress', 'Invalid');
+                    $this->UpdateFormField(\prtg\FormField::EventHook, 'caption', $this->Translate('NATPublicIP is missing in special switches!'));
+                    $this->WriteAttributeString(\prtg\Attribute::ConsumerAddress, self::InvalidAddress);
                     $this->ShowLastError('Error', $this->Translate('NAT support is active, but no public address is set.'));
                     return false;
                 }
             }
             $Debug = 'NAT enabled ConsumerAddress';
         } else {
-            $ip = $this->ReadPropertyString('ReturnIP');
+            $ip = $this->ReadPropertyString(\prtg\Property::ReturnIP);
             if ($ip == '') {
                 $sock = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
                 socket_bind($sock, '0.0.0.0', 0);
@@ -451,8 +571,8 @@ class PRTGIO extends IPSModuleStrict
                 @socket_close($sock);
                 if ($ip == '0.0.0.0') {
                     $this->SendDebug('ConsumerAddress', 'Invalid', 0);
-                    $this->UpdateFormField('EventHook', 'caption', $this->Translate('Invalid'));
-                    $this->WriteAttributeString('ConsumerAddress', 'Invalid');
+                    $this->UpdateFormField(\prtg\FormField::EventHook, 'caption', $this->Translate('Invalid'));
+                    $this->WriteAttributeString(\prtg\Attribute::ConsumerAddress, self::InvalidAddress);
                     return false;
                 }
             }
@@ -460,8 +580,8 @@ class PRTGIO extends IPSModuleStrict
         }
         $Url = $Protocol . '://' . $ip . ':' . $Port . '/hook/PRTG' . $this->InstanceID;
         $this->SendDebug($Debug, $Url, 0);
-        $this->UpdateFormField('EventHook', 'caption', $Url);
-        $this->WriteAttributeString('ConsumerAddress', $Url);
+        $this->UpdateFormField(\prtg\FormField::EventHook, 'caption', $this->GetEventUrl($Url));
+        $this->WriteAttributeString(\prtg\Attribute::ConsumerAddress, $Url);
         return true;
     }
 
@@ -477,9 +597,9 @@ class PRTGIO extends IPSModuleStrict
     private function ShowLastError(string $ErrorMessage, string $ErrorTitle = 'Error'): void
     {
         usleep(500000);
-        $this->UpdateFormField('ErrorTitle', 'caption', $this->Translate($ErrorTitle));
-        $this->UpdateFormField('ErrorText', 'caption', $this->Translate($ErrorMessage));
-        $this->UpdateFormField('ErrorPopup', 'visible', true);
+        $this->UpdateFormField(\prtg\FormField::ErrorTitle, 'caption', $this->Translate($ErrorTitle));
+        $this->UpdateFormField(\prtg\FormField::ErrorText, 'caption', $this->Translate($ErrorMessage));
+        $this->UpdateFormField(\prtg\FormField::ErrorPopup, 'visible', true);
     }
 
     /**
@@ -514,7 +634,7 @@ class PRTGIO extends IPSModuleStrict
         // Ohne Grenzwert: Instanzen dauerhaft nicht erreichbarer Geräte würden den Sensor sonst ständig auf Warnung setzen.
         $Channels[] = ['channel' => 'Instances with error', 'value' => $this->CountInstancesWithError(), 'unit' => 'Count'];
 
-        $UtilsId = IPS_GetInstanceListByModuleID('{B69010EA-96D5-46DF-B885-24821B8C8DBD}')[0];
+        $UtilsId = IPS_GetInstanceListByModuleID(\prtg\ModuleID::UtilControl)[0];
         $VarId = @IPS_GetObjectIDByIdent('LicenseSubscription', $UtilsId);
         if ($VarId > 0) {
             $Channels[] = ['channel' => 'License Subscription', 'value' => GetValueInteger($VarId) - time(), 'unit' => 'TimeSeconds', 'limitminwarning' => 30 * 24 * 60 * 60, 'limitminerror' => 0, 'limitmode' => 1];
@@ -623,7 +743,7 @@ class PRTGIO extends IPSModuleStrict
      */
     private function GetDriveSelection(): array
     {
-        $Selection = json_decode($this->ReadPropertyString('Drives'), true);
+        $Selection = json_decode($this->ReadPropertyString(\prtg\Property::Drives), true);
         return is_array($Selection) ? $Selection : [];
     }
 
@@ -738,9 +858,45 @@ class PRTGIO extends IPSModuleStrict
      *
      * @return bool True, wenn kein Benutzer eingestellt ist oder die Anmeldung passt.
      */
+    private function IsHookRequestAllowed(string $Method): bool
+    {
+        // Ereignisse von PRTG (POST) bleiben ohne Anmeldung, solange der Nutzer sie nicht ausdrücklich schützt:
+        // Die Zugangsdaten müssen dafür in der URL der HTTP-Aktion in PRTG stehen.
+        if (($Method == 'POST') && !$this->ReadPropertyBoolean(\prtg\Property::HookProtectEvents)) {
+            return true;
+        }
+        return $this->CheckHookAuth();
+    }
+
+    /**
+     * GetEventUrl
+     *
+     * Liefert die URL des Ereignis-WebHooks für PRTG. Sind auch die Ereignisse geschützt,
+     * enthält sie Benutzername und Passwort (PRTG kennt für die HTTP-Aktion keine eigenen Felder dafür).
+     *
+     * @param string $Url Adresse des WebHooks ohne Zugangsdaten
+     * @return string URL für die HTTP-Aktion in PRTG
+     */
+    private function GetEventUrl(string $Url): string
+    {
+        $User = $this->ReadPropertyString(\prtg\Property::HookUsername);
+        if (($User == '') || !$this->ReadPropertyBoolean(\prtg\Property::HookProtectEvents)) {
+            return $Url;
+        }
+        $Credentials = rawurlencode($User) . ':' . rawurlencode($this->ReadPropertyString(\prtg\Property::HookPassword)) . '@';
+        return preg_replace('#^(https?://)#', '$1' . str_replace(['\\', '$'], ['\\\\', '\\$'], $Credentials), $Url, 1);
+    }
+
+    /**
+     * CheckHookAuth
+     *
+     * Prüft die Basic-Authentifizierung einer Anfrage an den WebHook.
+     *
+     * @return bool true, wenn kein Benutzername hinterlegt ist oder die Zugangsdaten stimmen
+     */
     private function CheckHookAuth(): bool
     {
-        $User = $this->ReadPropertyString('HookUsername');
+        $User = $this->ReadPropertyString(\prtg\Property::HookUsername);
         if ($User == '') {
             return true;
         }
@@ -752,7 +908,7 @@ class PRTGIO extends IPSModuleStrict
             $AuthUser = $Parts[0];
             $AuthPassword = $Parts[1] ?? '';
         }
-        return hash_equals($User, $AuthUser) && hash_equals($this->ReadPropertyString('HookPassword'), $AuthPassword);
+        return hash_equals($User, $AuthUser) && hash_equals($this->ReadPropertyString(\prtg\Property::HookPassword), $AuthPassword);
     }
 
     /**
@@ -893,6 +1049,51 @@ class PRTGIO extends IPSModuleStrict
     }
 
     /**
+     * FindNotificationTemplates
+     *
+     * Liest die Benachrichtigungsvorlagen aus PRTG und liefert die, deren HTTP-Aktion auf den Ereignis-WebHook zeigt.
+     *
+     * @param array  $List       Antwort von api/table.json?content=notifications
+     * @param string $EventUrl   URL des Ereignis-WebHooks
+     * @param int    $Unreadable Enthält die Anzahl der Vorlagen, deren Formular nicht gelesen werden konnte
+     *
+     * @return array Einstellungen der passenden Vorlagen, Schlüssel ist die Objekt-ID
+     */
+    private function FindNotificationTemplates(array $List, string $EventUrl, int &$Unreadable): array
+    {
+        $Unreadable = 0;
+        $Templates = [];
+        foreach ($List['notifications'] ?? [] as $Entry) {
+            $TemplateId = (int) ($Entry['objid'] ?? 0);
+            $Template = \prtg\Notification::ParseTemplate($this->RequestRaw('controls/editnotification.htm', ['id' => $TemplateId]));
+            if ($Template === null) {
+                $Unreadable++;
+            } elseif (\prtg\Notification::IsSameTarget($Template['Url'], $EventUrl)) {
+                $Templates[$TemplateId] = $Template;
+            }
+        }
+        return $Templates;
+    }
+
+    /**
+     * RequestRaw
+     *
+     * Sendet eine Anfrage an PRTG und liefert die Antwort unverändert.
+     * Die Antwort erscheint nicht im Debug: Formulare der Vorlagen können fremde Zugangsdaten enthalten.
+     *
+     * @param string $Uri       URI der Abfrage
+     * @param array  $QueryData Array mit allen GET-Parametern
+     *
+     * @return string Antwort, leer bei einem Fehler
+     */
+    private function RequestRaw(string $Uri, array $QueryData): string
+    {
+        $HttpCode = 0;
+        $Result = $this->SendRequest($this->CreateQueryURL($Uri, $QueryData), $HttpCode, '', false);
+        return ($HttpCode == 200) ? $Result : '';
+    }
+
+    /**
      * GetAnswerExcerpt
      *
      * Liefert den Anfang einer unerwarteten Antwort für die Fehlermeldung, ohne HTML und Zugangsdaten.
@@ -904,7 +1105,7 @@ class PRTGIO extends IPSModuleStrict
     private function GetAnswerExcerpt(string $Answer): string
     {
         $Text = mb_scrub($Answer, 'UTF-8');
-        foreach ([$this->Hash, $this->ReadPropertyString('Password')] as $Secret) {
+        foreach ([$this->Hash, $this->ReadPropertyString(\prtg\Property::Password)] as $Secret) {
             if ($Secret != '') {
                 $Text = str_replace([$Secret, rawurlencode($Secret), urlencode($Secret), htmlspecialchars($Secret)], '***', $Text);
             }
@@ -938,11 +1139,11 @@ class PRTGIO extends IPSModuleStrict
      */
     private function CheckHost(): bool
     {
-        if (!$this->ReadPropertyBoolean('Open')) {
+        if (!$this->ReadPropertyBoolean(\prtg\Property::Open)) {
             $this->SetStatus(self::isInActive);
             return false;
         }
-        $URL = $this->ReadPropertyString('Host');
+        $URL = $this->ReadPropertyString(\prtg\Property::Host);
         if ($URL == 'http://') {
             $this->SetStatus(self::isInActive);
             return false;
@@ -981,8 +1182,8 @@ class PRTGIO extends IPSModuleStrict
      */
     private function GetPasswordHash(): bool
     {
-        $User = $this->ReadPropertyString('Username');
-        $Password = $this->ReadPropertyString('Password');
+        $User = $this->ReadPropertyString(\prtg\Property::Username);
+        $Password = $this->ReadPropertyString(\prtg\Property::Password);
         $QueryData = [
             'username' => $User,
             'password' => $Password
@@ -1018,7 +1219,7 @@ class PRTGIO extends IPSModuleStrict
     {
         $Hash = $this->Hash;
         if ($Hash != '') {
-            $QueryData['username'] = $this->ReadPropertyString('Username');
+            $QueryData['username'] = $this->ReadPropertyString(\prtg\Property::Username);
             $QueryData['passhash'] = $Hash;
         }
         return $this->Url . $Uri . '?' . http_build_query($QueryData);
@@ -1036,7 +1237,7 @@ class PRTGIO extends IPSModuleStrict
      *
      * @return string Antwort als String
      */
-    private function SendRequest(string $Url, int &$HttpCode, string $PostData = '', bool $DebugResult = true): string
+    private function SendRequest(string $Url, int &$HttpCode, string $PostData = '', bool $DebugResult = true, string $ContentType = self::ContentJson): string
     {
         $this->SendDebug('Request:', $this->MaskUrl($Url), 0);
         $ch = curl_init();
@@ -1046,26 +1247,28 @@ class PRTGIO extends IPSModuleStrict
             curl_setopt($ch, CURLOPT_POSTFIELDS, $PostData);
         }
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-        if ($this->ReadPropertyBoolean('NoCertCheck')) {
+        if ($this->ReadPropertyBoolean(\prtg\Property::NoCertCheck)) {
             // Zertifikat gar nicht prüfen: weder Gegenstelle noch Hostname.
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
             curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
         }
-        if ($this->ReadPropertyBoolean('NoHostVerify')) {
+        if ($this->ReadPropertyBoolean(\prtg\Property::NoHostVerify)) {
             curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
         }
-        if ($this->ReadPropertyBoolean('NoPeerVerify')) {
+        if ($this->ReadPropertyBoolean(\prtg\Property::NoPeerVerify)) {
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
         }
         $headers = [
             'Connection: Keep-Alive',
             'User-Agent: Symcon PRTG-Lib by Nall-chan',
-            'Content-Type: application/json; charset=UTF-8',
+            'Content-Type: ' . $ContentType,
         ];
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
-        curl_setopt($ch, CURLOPT_TIMEOUT_MS, 5000);
+        // Ältere Instanzen und ungültige Werte (< 1 s) fallen auf die Grenzen des Formulars zurück.
+        $Timeout = max(self::MinTimeout, min(self::MaxTimeout, $this->ReadPropertyInteger(\prtg\Property::Timeout)));
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, min(2, $Timeout));
+        curl_setopt($ch, CURLOPT_TIMEOUT_MS, $Timeout * 1000);
         $Result = curl_exec($ch);
         $HttpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $SSLResult = curl_getinfo($ch, CURLINFO_SSL_VERIFYRESULT);

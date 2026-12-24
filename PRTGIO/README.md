@@ -32,6 +32,7 @@ I/O zur Kommunikation mit PRTG.
 
 - Schnittstelle zwischen den Geräte- und Sensor-Instanzen und PRTG.  
 - Empfangen von Ereignissen aus PRTG über einen WebHook.  
+- Prüfen und Anlegen der dazu nötigen Benachrichtigungsvorlage in PRTG.  
 - Bereitstellen von Systeminformationen aus Symcon für einen Sensor in PRTG.  
 - Abrufen von Graphen aus PRTG.  
 
@@ -75,8 +76,10 @@ Ist es aus anderen Gründen nötig, die Adresse anzupassen, so kann dies im Bere
 | IP für Ereignis-Hook                 | ReturnIP       | string  |              | Abweichende IP-Adresse oder Hostname von Symcon für den Ereignis-WebHook      |
 | Port für Ereignis-Hook               | ReturnPort     | integer |     3777     | Abweichender Port von Symcon für den Ereignis-WebHook                         |
 | https benutzen                       | ReturnProtocol |  bool   |    false     | `true` = Ereignis-WebHook mit https, `false` = mit http                       |
+| Zeitlimit für Anfragen an PRTG       | Timeout        | integer |      5       | Zeitlimit einer Anfrage an PRTG in Sekunden (1 bis 60)                        |
 | Benutzername (WebHook)               | HookUsername   | string  |              | Benutzername für Abrufe über den WebHook (leer = ohne Anmeldung)              |
 | Passwort (WebHook)                   | HookPassword   | string  |              | Passwort für Abrufe über den WebHook                                          |
+| Auch Ereignisse von PRTG schützen    | HookProtectEvents |  bool |    false     | `true` = auch Ereignisse von PRTG erfordern die Anmeldung                     |
 | An PRTG gemeldete Laufwerke          | Drives         | string  |      []      | Auswahl der Laufwerke als JSON, `[]` = nur das Systemlaufwerk                 |
 
 Beispiel zum Setzen der Eigenschaften per Skript:  
@@ -91,7 +94,12 @@ IPS_ApplyChanges(12345);
 
 Über den WebHook `/hook/PRTG<InstanzID>` empfängt die Instanz Ereignisse von PRTG und liefert Systeminformationen sowie Graphen.  
 
-Unter `Zugriff auf den WebHook` können Benutzername und Passwort eingetragen werden. Abrufe (Symcon-Sensor, Graphen) erfordern dann eine Anmeldung per Basic-Authentifizierung. Ereignisse von PRTG funktionieren weiterhin ohne Anmeldung, weil PRTG bei der HTTP-Aktion keine Zugangsdaten mitsendet.  
+Unter `Zugriff auf den WebHook` können Benutzername und Passwort eingetragen werden. Abrufe (Symcon-Sensor, Graphen) erfordern dann eine Anmeldung per Basic-Authentifizierung. Ereignisse von PRTG funktionieren weiterhin ohne Anmeldung, solange `Auch Ereignisse von PRTG schützen` nicht aktiviert ist.  
+
+Mit `Auch Ereignisse von PRTG schützen` erfordern auch die Ereignisse die Anmeldung. PRTG kennt für die HTTP-Aktion keine Felder für Zugangsdaten, sie stehen deshalb in der URL (`http://<Benutzer>:<Passwort>@<Symcon-IP>:<Symcon-Port>/hook/PRTG<InstanzID>`). Die Instanz zeigt die vollständige URL unterhalb der Konfiguration an; sie muss so in die Benachrichtigung in PRTG übernommen werden. Sonderzeichen in Benutzername und Passwort sind in der URL bereits kodiert.  
+
+> [!WARNING]
+> Nach dem Aktivieren oder nach einer Änderung von Benutzername oder Passwort muss die URL in der Benachrichtigung in PRTG angepasst werden, sonst kommen keine Ereignisse mehr an.
 
 > [!IMPORTANT]
 > Ohne Benutzername ist der WebHook ohne Anmeldung erreichbar. Er liefert Systeminformationen von Symcon und Graphen aus PRTG mit den in der Instanz hinterlegten Zugangsdaten. Den WebHook daher nicht ungeschützt aus dem Internet erreichbar machen.
@@ -135,6 +143,11 @@ Als Aktion wird immer die oben erzeugte Benachrichtigung ausgewählt, auch für 
 Empfängt Symcon eine Benachrichtigung, so wird dies im Reiter Debug der Instanz mit `PRTG EVENT` ausgegeben.  
 
 ![PRTG Benachrichtigung](imgs/prtg_event3.png)  
+
+Ob die Benachrichtigung zur Instanz passt, prüft die Schaltfläche `Benachrichtigung in PRTG prüfen` unterhalb der Konfiguration (oder `PRTG_CheckNotification`). Sie sucht in PRTG eine Benachrichtigungsvorlage mit der URL des Ereignis-WebHooks, prüft deren Einstellungen (aktiv, HTTP-Aktion, Methode `POST`, Nutzlast, bei geschützten Ereignissen die Zugangsdaten in der URL) und zählt die Trigger der obersten Gruppe, die sie verwenden. Trigger an Gruppen, Geräten und Sensoren werden nicht geprüft.  
+Der in der Instanz eingetragene PRTG-Benutzer muss die Benachrichtigungsvorlagen lesen dürfen.  
+
+Mit `Benachrichtigung in PRTG anlegen` (oder `PRTG_CreateNotification`) legt die Instanz die Benachrichtigungsvorlage nach einer Rückfrage selbst in PRTG an (Name `Symcon (ID <InstanzID>)`, Methode `POST`, URL des Ereignis-WebHooks). Gibt es bereits eine Vorlage mit dieser URL, wird nichts angelegt. Der PRTG-Benutzer braucht dafür Schreibrechte. Die Trigger werden nicht angelegt, sie sind wie oben beschrieben in PRTG einzutragen. Vorhandene Vorlagen ändert oder löscht die Instanz nicht.  
 
 ### Symcon in PRTG überwachen
 
@@ -233,6 +246,20 @@ Der Rückgabewert einer Instanz-Funktion ist auf 1 MB begrenzt. Für große Grap
 $Svg = PRTG_GetGraph(12345, 2, 2001, 0, 800, 400, 0, 10, true);
 SetValueString(23456, $Svg);
 ```
+
+```php
+string PRTG_CheckNotification(integer $InstanzID);
+```
+
+Prüft, ob in PRTG eine Benachrichtigungsvorlage mit der URL des Ereignis-WebHooks vorhanden und richtig eingestellt ist (siehe [Ereignisse von PRTG empfangen](#ereignisse-von-prtg-empfangen)).  
+Liefert das Ergebnis als Text. Im Fehlerfall wird eine Fehlermeldung ausgegeben und `false` zurückgegeben.  
+
+```php
+string PRTG_CreateNotification(integer $InstanzID);
+```
+
+Legt in PRTG eine Benachrichtigungsvorlage mit der URL des Ereignis-WebHooks an, sofern es noch keine mit dieser URL gibt. Trigger werden nicht angelegt.  
+Liefert das Ergebnis als Text. Im Fehlerfall wird eine Fehlermeldung ausgegeben und `false` zurückgegeben.  
 
 ## 8. Aktionen
 

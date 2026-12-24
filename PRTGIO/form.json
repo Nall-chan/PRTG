@@ -72,11 +72,25 @@
         },
         {
             "type": "ExpansionPanel",
+            "caption": "Expert settings",
+            "items": [
+                {
+                    "type": "NumberSpinner",
+                    "name": "Timeout",
+                    "caption": "Timeout for requests to PRTG",
+                    "suffix": "seconds",
+                    "minimum": 1,
+                    "maximum": 60
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "caption": "Access to the WebHook (Symcon sensor and graphs)",
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Basic authentication for requests from PRTG. Leave empty for access without login. Events from PRTG do not require a login."
+                    "caption": "Basic authentication for requests from PRTG. Leave empty for access without login. Events from PRTG only require a login if this is enabled below."
                 },
                 {
                     "type": "RowLayout",
@@ -92,6 +106,11 @@
                             "caption": "Password"
                         }
                     ]
+                },
+                {
+                    "name": "HookProtectEvents",
+                    "type": "CheckBox",
+                    "caption": "Protect events from PRTG as well (the event hook URL then contains username and password)"
                 }
             ]
         },
@@ -154,6 +173,17 @@
                     "caption": ""
                 }
             ]
+        },
+        {
+            "type": "Button",
+            "caption": "Check notification in PRTG",
+            "onClick": "echo PRTG_CheckNotification($id);"
+        },
+        {
+            "type": "Button",
+            "caption": "Create notification in PRTG",
+            "confirm": "Create a notification template with the URL of the event hook in PRTG?",
+            "onClick": "echo PRTG_CreateNotification($id);"
         },
         {
             "name": "ErrorPopup",

@@ -74,6 +74,7 @@ Es wird automatisch die Konfiguration für den benötigten [IO](PRTGIO/README.md
 
 - Schnittstelle zwischen den Geräte- und Sensor-Instanzen und PRTG.  
 - Empfangen von Ereignissen aus PRTG über einen WebHook.  
+- Prüfen und Anlegen der dazu nötigen Benachrichtigungsvorlage in PRTG.  
 - Bereitstellen von Systeminformationen aus Symcon für einen Sensor in PRTG.  
 - Abrufen von Graphen aus PRTG.  
 
@@ -105,6 +106,19 @@ Es wird automatisch die Konfiguration für den benötigten [IO](PRTGIO/README.md
 |    PRTG Sensor    |    Device    |  PRTG  | {A37FD212-2E5B-4B65-83F2-956CB5BBB2FA} |
 
 ### 2. Changelog
+
+**Version 2.73:**  
+
+**Neue Funktionen**  
+
+- IO: Das Zeitlimit für Anfragen an PRTG ist unter `Experteneinstellungen` einstellbar (Standard unverändert 5 Sekunden).  
+- IO: Ereignisse von PRTG lassen sich wie die übrigen Abrufe am WebHook per Basic-Authentifizierung schützen (`Auch Ereignisse von PRTG schützen`, ab Werk aus).  
+- IO: Die Schaltfläche `Benachrichtigung in PRTG prüfen` (und `PRTG_CheckNotification`) prüft, ob in PRTG eine Benachrichtigungsvorlage mit der URL des Ereignis-WebHooks vorhanden und richtig eingestellt ist.  
+- IO: Die Schaltfläche `Benachrichtigung in PRTG anlegen` (und `PRTG_CreateNotification`) legt diese Benachrichtigungsvorlage nach einer Rückfrage in PRTG an. Die Trigger sind weiterhin in PRTG einzutragen.  
+
+**Geändertes Verhalten**  
+
+- Gerät: Der Status `Fehler (Bestätigt)` zeigt wie beim Sensor einen Haken statt des Warnsymbols.  
 
 **Version 2.72:**  
 

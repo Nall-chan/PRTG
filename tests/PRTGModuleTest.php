@@ -280,6 +280,40 @@ class PRTGModuleTest extends TestCase
     }
 
     /**
+     * B2: Ereignisse (POST) erfordern die Anmeldung nur mit HookProtectEvents; die Ereignis-URL enthält dann die Zugangsdaten.
+     */
+    public function testHookProtectEvents(): void
+    {
+        $Iid = IPS_CreateInstance(self::IOID);
+        $IO = IPS\InstanceManager::getInstanceInterface($Iid);
+        $Allowed = new ReflectionMethod($IO, 'IsHookRequestAllowed');
+        $Url = new ReflectionMethod($IO, 'GetEventUrl');
+        unset($_SERVER['PHP_AUTH_USER'], $_SERVER['PHP_AUTH_PW'], $_SERVER['HTTP_AUTHORIZATION']);
+        $this->assertFalse(IPS_GetProperty($Iid, 'HookProtectEvents'));
+        IPS_SetProperty($Iid, 'HookUsername', 'prtg');
+        IPS_SetProperty($Iid, 'HookPassword', 'ge:h@im/$1');
+        IPS_ApplyChanges($Iid);
+        // Ab Werk: Abrufe geschützt, Ereignisse frei, URL ohne Zugangsdaten.
+        $this->assertFalse($Allowed->invoke($IO, 'GET'));
+        $this->assertTrue($Allowed->invoke($IO, 'POST'));
+        $this->assertSame('http://1.2.3.4:3777/hook/PRTG1', $Url->invoke($IO, 'http://1.2.3.4:3777/hook/PRTG1'));
+        IPS_SetProperty($Iid, 'HookProtectEvents', true);
+        IPS_ApplyChanges($Iid);
+        $this->assertFalse($Allowed->invoke($IO, 'POST'));
+        $_SERVER['HTTP_AUTHORIZATION'] = 'Basic ' . base64_encode('prtg:ge:h@im/$1');
+        $this->assertTrue($Allowed->invoke($IO, 'POST'));
+        unset($_SERVER['HTTP_AUTHORIZATION']);
+        $Expected = 'https://prtg:ge%3Ah%40im%2F%241@host:3777/hook/PRTG1';
+        $this->assertSame($Expected, $Url->invoke($IO, 'https://host:3777/hook/PRTG1'));
+        $this->assertSame('ge:h@im/$1', rawurldecode((string) parse_url($Expected, PHP_URL_PASS)));
+        // Ohne Benutzername gibt es nichts zu schützen.
+        IPS_SetProperty($Iid, 'HookUsername', '');
+        IPS_ApplyChanges($Iid);
+        $this->assertTrue($Allowed->invoke($IO, 'POST'));
+        $this->assertSame('http://host/hook/PRTG1', $Url->invoke($IO, 'http://host/hook/PRTG1'));
+    }
+
+    /**
      * A10: Ungültige Adresse setzt Status 203, der interne Zustand folgt dem Status.
      */
     public function testInvalidHostSetsMatchingState(): void
@@ -418,6 +452,34 @@ class PRTGModuleTest extends TestCase
     }
 
     /**
+     * Das Zeitlimit der Anfragen ist einstellbar (Standard 5 s) und bricht eine zu langsame Antwort ab.
+     */
+    public function testRequestTimeoutIsConfigurable(): void
+    {
+        $Iid = IPS_CreateInstance(self::IOID);
+        $this->assertSame(5, IPS_GetProperty($Iid, 'Timeout'));
+        IPS_SetProperty($Iid, 'Timeout', 1);
+        IPS_ApplyChanges($Iid);
+        $IO = IPS\InstanceManager::getInstanceInterface($Iid);
+        $IO->Hash = '987654';
+
+        // Der Testserver sendet nur die Header und schließt erst nach 3 s: Mit 1 s Zeitlimit bricht cURL vorher ab (28 statt 18).
+        $Result = $this->requestAnswer($IO, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n", 3);
+        $this->assertSame(404, $Result['Error']);
+        $this->assertStringContainsString('cURL 28', $Result['Detail']);
+
+        $Form = json_decode(file_get_contents(dirname(__DIR__) . '/PRTGIO/form.json'), true);
+        $Found = [];
+        array_walk_recursive($Form['elements'], function ($Value, $Key) use (&$Found): void
+        {
+            if ($Key === 'name' && $Value === 'Timeout') {
+                $Found[] = $Value;
+            }
+        });
+        $this->assertCount(1, $Found);
+    }
+
+    /**
      * Der technische Grund steht in Klammern hinter der Fehlermeldung.
      */
     public function testReportRequestErrorShowsDetail(): void
@@ -437,10 +499,10 @@ class PRTGModuleTest extends TestCase
      *
      * @return array Ergebnis von SendData
      */
-    private function requestAnswer(object $IO, string $Answer): array
+    private function requestAnswer(object $IO, string $Answer, int $Hold = 0): array
     {
         $Code = '$s = stream_socket_server("tcp://127.0.0.1:0"); echo stream_socket_get_name($s, false), "\n";'
-            . '$c = stream_socket_accept($s, 5); fread($c, 9999); fwrite($c, base64_decode("' . base64_encode($Answer) . '")); fclose($c);';
+            . '$c = stream_socket_accept($s, 5); fread($c, 9999); fwrite($c, base64_decode("' . base64_encode($Answer) . '")); sleep(' . $Hold . '); fclose($c);';
         $Process = proc_open([PHP_BINARY, '-r', $Code], [1 => ['pipe', 'w']], $Pipes);
         $IO->Url = 'http://' . trim((string) fgets($Pipes[1])) . '/';
         $IO->State = IS_ACTIVE;

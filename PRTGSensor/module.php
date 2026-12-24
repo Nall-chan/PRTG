@@ -19,50 +19,26 @@ require_once __DIR__ . '/../libs/PRTGHelper.php';
 
 /**
  * PRTGSensor Klasse für ein Sensor von PRTG.
- * Erweitert IPSModule.
+ * Erweitert PRTGObject.
  *
  * @author        Michael Tröger <nall4chan@gmail.com>
  * @copyright     2025 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
  *
- * @version       2.60
+ * @version       2.73
  *
  * @example <b>Ohne</b>
  *
- * @property int $Interval
+ * @property int $Interval Intervall des Sensors in PRTG in Sekunden
  * @property array $Channels Kanalübersicht für das Formular (Laufzeitdaten)
- * @method bool IORequestAction(string $Ident, mixed $Value)
- * @method void IOMessageSink(int $TimeStamp, int $SenderID, int $Message, array $Data)
- * @method int FindIDForIdent(string $Ident)
- * @method void UnregisterProfile(string $Name)
- * @method bool SendDebug(string $Message, mixed $Data, int $Format)
- * @method int RegisterParent()
  */
-class PRTGSensor extends IPSModuleStrict
+class PRTGSensor extends \prtg\PRTGObject
 {
-    use \prtg\VariableHelper;
-    use \prtg\VariableProfileHelper;
-    use \prtg\DebugHelper;
-    use \prtg\BufferHelper;
-    use \prtg\PRTGPause;
-    use \prtg\VariableConverter;
-    use \prtg\ParentStatus;
-    use \prtg\PRTGRequest;
-    use \prtg\InstanceStatus {
-        \prtg\InstanceStatus::MessageSink as IOMessageSink; // MessageSink gibt es sowohl hier in der Klasse, als auch im Trait InstanceStatus. Hier wird für die Methode im Trait ein Alias benannt.
-        //\prtg\InstanceStatus::RegisterParent as IORegisterParent;
-        \prtg\InstanceStatus::RequestAction as IORequestAction;
-    }
-    /** Status: Das Objekt existiert in PRTG nicht (mehr). */
-    private const StatusNotFound = IS_EBASE + 1;
+    /** Kanäle mit einer ID unter diesem Wert (z.B. Ausfallzeit, -4) werden nicht als Variable angelegt. */
+    private const FirstChannelId = -3;
 
-    /** Werte der Variable Status (PRTG status_raw) für die Rückmeldung nach Befehlen. */
-    private const StateScanning = 2;
-    private const StatePaused = 7;
-    private const StatePausedUntil = 12;
-    private const StateDown = 5;
-    private const StateDownPartial = 14;
-    private const StateDownAcknowledged = 13;
+    /** Negative Kanal-IDs erhalten diesen Versatz, damit der Ident gültig ist. */
+    private const NegativeChannelOffset = 255;
 
     /**
      * Create
@@ -74,32 +50,14 @@ class PRTGSensor extends IPSModuleStrict
     public function Create(): void
     {
         parent::Create();
-        $this->RegisterPropertyBoolean('AutoRename', false);
-        $this->RegisterPropertyBoolean('ShowActionButton', true);
-        $this->RegisterPropertyBoolean('ShowAckButton', true);
-        $this->RegisterPropertyBoolean('AutoRenameChannels', false);
-        $this->RegisterPropertyBoolean('ReadableState', true);
-        $this->RegisterPropertyBoolean('UseInterval', false);
-        $this->RegisterPropertyInteger('Interval', 60);
-        $this->RegisterPropertyInteger('id', 0);
-        $this->RegisterTimer('RequestState', 0, 'IPS_RequestAction($_IPS[\'TARGET\'],\'RequestState\', 0);');
+        $this->RegisterObject();
+        $this->RegisterPropertyBoolean(\prtg\Property::ShowAckButton, true);
+        $this->RegisterPropertyBoolean(\prtg\Property::AutoRenameChannels, false);
+        $this->RegisterPropertyBoolean(\prtg\Property::UseInterval, false);
         // Kanäle mit gesetztem „Ignoriere Einheit und Typ“ (objid-Liste als JSON).
-        $this->RegisterAttributeString('IgnoredChannels', '[]');
+        $this->RegisterAttributeString(\prtg\Attribute::IgnoredChannels, '[]');
         $this->Interval = 0;
         $this->Channels = [];
-    }
-
-    /**
-     * Destroy
-     *
-     * Stoppt den Timer beim Löschen der Instanz.
-     *
-     * @return void
-     */
-    public function Destroy(): void
-    {
-        $this->SetTimer(false);
-        parent::Destroy();
     }
 
     /**
@@ -111,333 +69,30 @@ class PRTGSensor extends IPSModuleStrict
      */
     public function ApplyChanges(): void
     {
-        $this->UnregisterProfile('PRTG.Action');
-        $this->UnregisterProfile('PRTG.Ack');
-        $this->UnregisterProfile('PRTG.Sensor');
-        $this->UnregisterProfile('PRTG.ms');
-        $this->UnregisterProfile('PRTG.Intensity');
-        $this->UnregisterProfile('PRTG.No');
-        $this->UnregisterProfile('PRTG.MByte');
-        $this->UnregisterProfile('PRTG.Sec');
-        $this->UnregisterProfile('PRTG.MBitSec');
-        $this->UnregisterProfile('PRTG.kBitSec');
-        $this->UnregisterProfile('PRTG.IpS');
-        $this->UnregisterProfile('PRTG.IpM');
-        $this->UnregisterProfile('PRTG.Items');
+        foreach (['Action', 'Ack', 'Sensor', 'ms', 'Intensity', 'No', 'MByte', 'Sec', 'MBitSec', 'kBitSec', 'IpS', 'IpM', 'Items'] as $Profile) {
+            $this->UnregisterProfile('PRTG.' . $Profile);
+        }
         parent::ApplyChanges();
-        // Die ID endet mit , oder } (sonst passt z.B. ID 12 auch auf ein Ereignis für 1234).
-        $this->SetReceiveDataFilter('.*"objid":' . $this->ReadPropertyInteger('id') . '[,}].*');
+        $this->SetObjectFilter();
         // Erst nach der Migration leeren, sie liest die Ignorieren-Einstellung noch aus dem alten Buffer.
         $this->MigrateIgnoredChannels();
         $this->Interval = 0;
         $this->Channels = [];
-        $StateIsNew = ($this->FindIDForIdent('State') == 0);
-        $this->MaintainVariable(
-            'State',
-            $this->Translate('State'),
-            VARIABLETYPE_INTEGER,
-            [
-                'ICON'            => '',
-                'PRESENTATION'    => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
-                'INTERVALS_ACTIVE'=> true,
-                'USAGE_TYPE'      => 0,
-                'PERCENTAGE'      => false,
-                'MIN'             => 1,
-                'MAX'             => 14,
-                'INTERVALS'       => json_encode(
-                    [
-                        [
-                            'IntervalMinValue' => 1,
-                            'IntervalMaxValue' => 1,
-                            'ConstantActive'   => true,
-                            'ConstantValue'    => $this->Translate('Unknown'),
-                            'IconActive'       => true,
-                            'IconValue'        => 'question',
-                            'ColorActive'      => true,
-                            'ColorValue'       => 0x555555
-                        ],
-                        [
-                            'IntervalMinValue'  => 2,
-                            'IntervalMaxValue'  => 2,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Scanning'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'Information',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0x555555
-                        ],
-                        [
-                            'IntervalMinValue'  => 3,
-                            'IntervalMaxValue'  => 3,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Up'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'check',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0x00ff00
-                        ],
-                        [
-                            'IntervalMinValue'  => 4,
-                            'IntervalMaxValue'  => 4,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Warning'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'Warning',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0x808000
-                        ],
-                        [
-                            'IntervalMinValue'  => 5,
-                            'IntervalMaxValue'  => 5,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Down'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'Warning',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0xff0000
-                        ],
-                        [
-                            'IntervalMinValue'  => 6,
-                            'IntervalMaxValue'  => 6,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('No Probe'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'Information',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0x555555
-                        ],
-                        [
-                            'IntervalMinValue'  => 7,
-                            'IntervalMaxValue'  => 7,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Paused'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'Sleep',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0x000090
-                        ],
-                        [
-                            'IntervalMinValue'  => 8,
-                            'IntervalMaxValue'  => 8,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Paused by Dependency'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'Sleep',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0x000090
-                        ],
-                        [
-                            'IntervalMinValue'  => 9,
-                            'IntervalMaxValue'  => 9,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Paused by Schedule'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'Sleep',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0x000090
-                        ],
-                        [
-                            'IntervalMinValue'  => 10,
-                            'IntervalMaxValue'  => 10,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Unusual'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'Warning',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0x808000
-                        ],
-                        [
-                            'IntervalMinValue'  => 11,
-                            'IntervalMaxValue'  => 11,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Not Licensed'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'Sleep',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0x000090
-                        ],
-                        [
-                            'IntervalMinValue'  => 12,
-                            'IntervalMaxValue'  => 12,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Paused Until'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'Sleep',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0x000090
-                        ],
-                        [
-                            'IntervalMinValue'  => 13,
-                            'IntervalMaxValue'  => 13,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Down Acknowledged'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'check',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0xff0000
-                        ],
-                        [
-                            'IntervalMinValue'  => 14,
-                            'IntervalMaxValue'  => 14,
-                            'ConstantActive'    => true,
-                            'ConstantValue'     => $this->Translate('Down Partial'),
-                            'IconActive'        => true,
-                            'IconValue'         => 'Warning',
-                            'ColorActive'       => true,
-                            'ColorValue'        => 0xff0000
-                        ]
-                    ]
-                )
-
-            ],
-            -2,
-            true
-        );
-        if ($StateIsNew) {
-            // Neu angelegt: Bis zur ersten Abfrage ist der Zustand unbekannt.
-            // Nicht auf den Rückgabewert von MaintainVariable verlassen, dieser war live auch bei vorhandener Variable true.
-            $this->SetValue('State', 1);
-        }
-
-        if ($this->ReadPropertyBoolean('ReadableState')) {
-            $this->MaintainVariable('ReadableState', $this->Translate('Readable state'), VARIABLETYPE_STRING, [
-                'COLOR'        => -1,
-                'ICON'         => 'Information',
-                'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION
-            ], -2, true);
-        } else {
-            $this->UnregisterVariable('ReadableState');
-        }
-        if ($this->ReadPropertyBoolean('ShowActionButton')) {
-            $this->MaintainVariable('ActionButton', $this->Translate('Monitoring'), VARIABLETYPE_BOOLEAN, [
-                'ICON'         => '',
-                'PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION,
-                'OPTIONS'      => json_encode(
-                    [
-                        [
-                            'Value'        => false,
-                            'Caption'      => $this->Translate('Pause'),
-                            'IconActive'   => true,
-                            'IconValue'    => 'pause',
-                            'Color'        => 0x000090
-                        ],
-                        [
-                            'Value'        => true,
-                            'Caption'      => $this->Translate('Active'),
-                            'IconActive'   => true,
-                            'IconValue'    => 'play',
-                            'Color'        => 0x00ff00
-                        ]
-                    ]
-                )
-            ], -4, true);
-            $this->EnableAction('ActionButton');
-        } else {
-            $this->UnregisterVariable('ActionButton');
-        }
-        if ($this->ReadPropertyBoolean('ShowAckButton')) {
+        $this->MaintainStateVariables();
+        if ($this->ReadPropertyBoolean(\prtg\Property::ShowAckButton)) {
             $this->MaintainVariable(
-                'AckButton',
+                \prtg\Variables::AckButton,
                 $this->Translate('Alarm control'),
                 VARIABLETYPE_INTEGER,
-                [
-                    'ICON'         => 'Gear',
-                    'PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION,
-                    'OPTIONS'      => json_encode(
-                        [
-                            [
-                                'Value'        => 0,
-                                'Caption'      => $this->Translate('Acknowledge alarm'),
-                                'IconActive'   => false,
-                                'IconValue'    => '',
-                                'Color'        => 0x555555
-                            ]
-                        ]
-                    )
-
-                ],
+                \prtg\Presentations::AlarmControl(fn (string $Text): string => $this->Translate($Text)),
                 -3,
                 true
             );
-            $this->EnableAction('AckButton');
+            $this->EnableAction(\prtg\Variables::AckButton);
         } else {
-            $this->UnregisterVariable('AckButton');
+            $this->UnregisterVariable(\prtg\Variables::AckButton);
         }
-        if (IPS_GetKernelRunlevel() != KR_READY) {
-            $this->RegisterMessage(0, IPS_KERNELSTARTED);
-            return;
-        }
-        $this->RegisterMessage($this->InstanceID, FM_CONNECT);
-        $this->RegisterMessage($this->InstanceID, FM_DISCONNECT);
-        if ($this->ReadPropertyInteger('id') == 0) {
-            $this->SetStatus(IS_INACTIVE);
-            $this->SetTimer(false);
-            return;
-        }
-        if ($this->RegisterParent() && $this->HasActiveParent()) {
-            $this->IOChangeState(IS_ACTIVE);
-        } else {
-            // Kein oder inaktiver IO (z.B. Start mit inaktivem IO): Status und Timer zurücksetzen.
-            $this->IOChangeState(IS_INACTIVE);
-        }
-    }
-
-    /**
-     * MessageSink
-     *
-     * Verarbeitet registrierte Nachrichten (Kernelstart, Statuswechsel und Verbindung des IO).
-     *
-     * @param int $TimeStamp Zeitpunkt der Nachricht
-     * @param int $SenderID Objekt-ID des Absenders
-     * @param int $Message Nachrichtentyp (z.B. IM_CHANGESTATUS)
-     * @param array $Data Daten der Nachricht
-     * @return void
-     */
-    public function MessageSink(int $TimeStamp, int $SenderID, int $Message, array $Data): void
-    {
-        if (!IPS_InstanceExists($this->InstanceID)) {
-            return;
-        }
-        if (IPS_InstanceExists($SenderID)) {
-            $this->ParentMessageSink($TimeStamp, $SenderID, $Message, $Data);
-        }
-        switch ($Message) {
-            case IPS_KERNELSTARTED:
-                $this->KernelReady();
-                break;
-        }
-    }
-
-    /**
-     * RequestState
-     *
-     * IPS Instanz-Funktion PRTG_RequestState.
-     *
-     * @return bool True bei Erfolg, False im Fehlerfall
-     */
-    public function RequestState(): bool
-    {
-        if (!$this->UpdateState()) {
-            return $this->ReportRequestError();
-        }
-        return true;
-    }
-
-    /**
-     * ReceiveData
-     *
-     * Empfängt ein Ereignis von PRTG über den IO (nur für die eigene Objekt-ID, siehe ReceiveDataFilter).
-     * Die Abfrage läuft entkoppelt über einen einmaligen Timer, damit der Datenfluss nicht blockiert.
-     *
-     * @param string $JSONString Ereignis als JSON mit objid
-     * @return string Immer ein leerer String
-     */
-    public function ReceiveData(string $JSONString): string
-    {
-        // Ereignis von PRTG: Abfrage entkoppelt vom Datenfluss. Symcon führt die Timer einer Instanz
-        // nie gleichzeitig aus, mehrere Ereignisse kurz hintereinander laufen nacheinander.
-        $this->RegisterOnceTimer('EventRequest', 'IPS_RequestAction($_IPS[\'TARGET\'], \'RequestState\', 0);');
-        return '';
+        $this->ApplyConnection();
     }
 
     /**
@@ -453,59 +108,11 @@ class PRTGSensor extends IPSModuleStrict
         if ($this->GetStatus() == IS_CREATING) {
             return json_encode($Form);
         }
-        $Form['elements'][6]['caption'] = sprintf($this->Translate('Use not sensor Interval of %d seconds'), $this->Interval);
-        $Form['elements'][6]['onChange'] = 'IPS_RequestAction(' . $this->InstanceID . ', \'ShowIntervall\' ,$UseInterval);';
-        $Form['elements'][7]['visible'] = $this->ReadPropertyBoolean('UseInterval');
-        $Form['actions'][0]['values'] = $this->GetChannelOverview();
+        $this->SetFormField($Form, \prtg\Property::UseInterval, 'caption', sprintf($this->Translate('Use not sensor Interval of %d seconds'), $this->Interval));
+        $this->SetFormField($Form, \prtg\Property::UseInterval, 'onChange', 'IPS_RequestAction(' . $this->InstanceID . ', \'' . \prtg\Action::ShowInterval . '\' ,$UseInterval);');
+        $this->SetFormField($Form, \prtg\Property::Interval, 'visible', $this->ReadPropertyBoolean(\prtg\Property::UseInterval));
+        $this->SetFormField($Form, \prtg\FormField::Channels, 'values', $this->GetChannelOverview());
         return json_encode($Form);
-    }
-
-    /**
-     * RequestAction
-     *
-     * Bedienung der Statusvariablen (Überwachung, Alarmsteuerung), Formularaktionen und interne Aktionen (Abfrage per Timer).
-     *
-     * @param string $Ident Ident der Statusvariable bzw. interne Aktion
-     * @param mixed $Value Neuer Wert bzw. Parameter der Aktion
-     * @return void
-     */
-    public function RequestAction(string $Ident, mixed $Value): void
-    {
-        if ($this->IORequestAction($Ident, $Value)) {
-            return;
-        }
-        switch ($Ident) {
-            case 'RequestState':
-                if (!IPS_InstanceExists($this->InstanceID)) {
-                    return;
-                }
-                if (!$this->HasActiveParent()) {
-                    return;
-                }
-                // Timer und Ereignisse: Der Fehler geht über die Ausgabe in das Log.
-                if (!$this->UpdateState()) {
-                    $this->ReportRequestError();
-                }
-                return;
-            case 'ActionButton':
-                if ($Value) {
-                    $this->SetResume();
-                } else {
-                    $this->SetPause();
-                }
-                return;
-            case 'AckButton':
-                $this->AcknowledgeAlarm();
-                return;
-            case 'ShowIntervall':
-                $this->UpdateFormField('Interval', 'visible', $Value);
-                return;
-            case 'SetIgnoreMismatch':
-                $Data = json_decode($Value, true);
-                $this->SetChannelOverwrite($Data['objid'], $Data['Ignore']);
-                return;
-        }
-        echo $this->Translate('Invalid Ident') . PHP_EOL;
     }
 
     /**
@@ -523,7 +130,7 @@ class PRTGSensor extends IPSModuleStrict
     /**
      * AcknowledgeAlarmEx
      *
-     * Bestätigt einen Alarm in PRT mit der in $Message übergebenen Nachricht.
+     * Bestätigt einen Alarm in PRTG mit der in $Message übergebenen Nachricht.
      *
      * @param string $Message Nachricht für PRTG.
      *
@@ -533,7 +140,7 @@ class PRTGSensor extends IPSModuleStrict
     {
         $QueryData = [
             'action' => 0,
-            'id'     => $this->ReadPropertyInteger('id')
+            'id'     => $this->ReadPropertyInteger(\prtg\Property::ObjectId)
         ];
 
         if ($Message != '') {
@@ -544,72 +151,49 @@ class PRTGSensor extends IPSModuleStrict
         if (!array_key_exists('Payload', $Result)) {
             return $this->ReportRequestError();
         }
-        if (in_array($this->GetValue('State'), [self::StateDown, self::StateDownPartial], true)) {
-            $this->EmulateState(self::StateDownAcknowledged);
+        if (in_array($this->GetValue(\prtg\Variables::State), [\prtg\State::Down, \prtg\State::DownPartial], true)) {
+            $this->EmulateState(\prtg\State::DownAcknowledged);
         }
         return true;
     }
 
     /**
-     * IOChangeState
+     * HandleAction
      *
-     * Wird ausgeführt wenn sich der Status vom Parent ändert (auch aus ApplyChanges).
-     * Fragt nicht selbst ab: Daten kommen nur über den Timer und über Ereignisse von PRTG,
-     * sonst fragen beim Statuswechsel des IO alle Instanzen gleichzeitig an.
+     * Bedienung der Alarmsteuerung und Aktionen des Formulars.
      *
-     * @param int $State Neuer Status des IO (z.B. IS_ACTIVE)
-     * @return void
+     * @param string $Ident Ident der Statusvariable bzw. interne Aktion
+     * @param mixed $Value Neuer Wert bzw. Parameter der Aktion
+     * @return bool true, wenn die Aktion bekannt ist
      */
-    protected function IOChangeState(int $State): void
+    protected function HandleAction(string $Ident, mixed $Value): bool
     {
-        if ($State == IS_ACTIVE) {
-            if ($this->ReadPropertyInteger('id') > 0) {
-                $this->SetStatus(IS_ACTIVE);
-                $this->SetTimer(true);
-            }
-        } else {
-            @$this->SetStatus(IS_INACTIVE);
-            $this->SetTimer(false);
+        switch ($Ident) {
+            case \prtg\Variables::AckButton:
+                $this->AcknowledgeAlarm();
+                return true;
+            case \prtg\Action::ShowInterval:
+                $this->UpdateFormField(\prtg\Property::Interval, 'visible', $Value);
+                return true;
+            case \prtg\Action::SetIgnoreMismatch:
+                $Data = json_decode($Value, true);
+                $this->SetChannelOverwrite($Data['objid'], $Data['Ignore']);
+                return true;
         }
+        return false;
     }
 
     /**
-     * KernelReady
+     * Intervall der Abfrage: das eigene, sonst das des Sensors in PRTG (solange unbekannt ebenfalls das eigene).
      *
-     * Wird nach dem Start von Symcon ausgeführt und wendet die Konfiguration an.
-     *
-     * @return void
+     * @return int Sekunden
      */
-    private function KernelReady(): void
+    protected function GetIntervalSeconds(): int
     {
-        $this->UnregisterMessage(0, IPS_KERNELSTARTED);
-        $this->ApplyChanges();
-    }
-
-    /**
-     * SetTimer
-     *
-     * Setzt den Intervall-Timer.
-     *
-     * @param bool $Active true = Timer mit dem Intervall starten, false = stoppen
-     * @return void
-     */
-    private function SetTimer(bool $Active): void
-    {
-        if ($Active) {
-            if ($this->ReadPropertyBoolean('UseInterval')) {
-                $Sec = $this->ReadPropertyInteger('Interval');
-            } else {
-                $Sec = $this->Interval;
-                if ($Sec == 0) {
-                    $Sec = $this->ReadPropertyInteger('Interval');
-                }
-            }
-            $Interval = ($Sec < 5) ? 0 : $Sec * 1000;
-        } else {
-            $Interval = 0;
+        if ($this->ReadPropertyBoolean(\prtg\Property::UseInterval) || ($this->Interval == 0)) {
+            return $this->ReadPropertyInteger(\prtg\Property::Interval);
         }
-        @$this->SetTimerInterval('RequestState', $Interval);
+        return $this->Interval;
     }
 
     /**
@@ -619,9 +203,9 @@ class PRTGSensor extends IPSModuleStrict
      *
      * @return bool True bei Erfolg, False im Fehlerfall (Grund in LastRequestError)
      */
-    private function UpdateState(): bool
+    protected function UpdateState(): bool
     {
-        if ($this->ReadPropertyInteger('id') == 0) {
+        if ($this->ReadPropertyInteger(\prtg\Property::ObjectId) == 0) {
             $this->LastRequestError = 'No PRTG object ID configured';
             return false;
         }
@@ -640,12 +224,12 @@ class PRTGSensor extends IPSModuleStrict
      */
     private function MigrateIgnoredChannels(): void
     {
-        if ($this->ReadAttributeString('IgnoredChannels') != '[]') {
+        if ($this->ReadAttributeString(\prtg\Attribute::IgnoredChannels) != '[]') {
             return;
         }
         $Ignored = array_keys(array_filter(array_column($this->Channels, 'Ignore', 'objid')));
         if (count($Ignored) > 0) {
-            $this->WriteAttributeString('IgnoredChannels', json_encode(array_map('intval', $Ignored)));
+            $this->WriteAttributeString(\prtg\Attribute::IgnoredChannels, json_encode(array_map('intval', $Ignored)));
         }
     }
 
@@ -661,44 +245,20 @@ class PRTGSensor extends IPSModuleStrict
         $Result = $this->SendData('api/table.json', [
             'content'      => 'sensors',
             'columns'      => 'objid,lastvalue,device,status,name,interval,active',
-            'filter_objid' => $this->ReadPropertyInteger('id')
+            'filter_objid' => $this->ReadPropertyInteger(\prtg\Property::ObjectId)
         ]);
         if (!array_key_exists('sensors', $Result)) {
             return false;
         }
-        if (count($Result['sensors']) != 1) {
-            $this->LastRequestError = 'Object not found in PRTG';
-            if ($this->GetStatus() != self::StatusNotFound) {
-                $this->SetStatus(self::StatusNotFound);
-            }
+        $Data = $this->GetSingleObject($Result['sensors']);
+        if (($Data === null) || ($Data['name'] == '')) {
             return false;
         }
-        $Data = $Result['sensors'][0];
-        if ($Data['name'] == '') {
-            return false;
-        }
-        if ($this->GetStatus() != IS_ACTIVE) {
-            $this->SetStatus(IS_ACTIVE);
-        }
-        if ($this->GetSummary() != $Data['device']) {
-            $this->SetSummary($Data['device']);
-        }
-        $this->SetValue('State', $Data['status_raw']);
-        if ($this->ReadPropertyBoolean('ReadableState')) {
-            $this->SetValue('ReadableState', $Data['status']);
-        }
-        if ($this->ReadPropertyBoolean('ShowActionButton')) {
-            // PRTG meldet bei einer befristeten Pause active = -1 (aktiv), nur bei unbefristeter Pause 0 (live geprüft).
-            $this->SetValue('ActionButton', ((bool) $Data['active_raw']) && ((int) $Data['status_raw'] != self::StatePausedUntil));
-        }
-        if ($this->ReadPropertyBoolean('AutoRename') && (IPS_GetName($this->InstanceID)) != $Data['name']) {
-            IPS_SetName($this->InstanceID, $Data['name']);
-        }
+        $this->UpdateObjectState($Data, $Data['device']);
         if ($this->Interval != (int) $Data['interval_raw']) {
             $this->Interval = (int) $Data['interval_raw'];
             $this->SetTimer(true);
         }
-
         return true;
     }
 
@@ -714,7 +274,7 @@ class PRTGSensor extends IPSModuleStrict
         $Result = $this->SendData('api/table.json', [
             'content' => 'channels',
             'columns' => 'objid,lastvalue,name',
-            'id'      => $this->ReadPropertyInteger('id')
+            'id'      => $this->ReadPropertyInteger(\prtg\Property::ObjectId)
         ]);
         if (!array_key_exists('channels', $Result)) {
             return false;
@@ -734,11 +294,11 @@ class PRTGSensor extends IPSModuleStrict
     private function DecodeChannelData(array $Channels): void
     {
         foreach ($Channels as $Channel) {
-            if ($Channel['objid'] < -3) {
+            if ($Channel['objid'] < self::FirstChannelId) {
                 continue;
             }
             if ($Channel['objid'] < 0) {
-                $Ident = (string) ($Channel['objid'] + 255);
+                $Ident = (string) ($Channel['objid'] + self::NegativeChannelOffset);
             } else {
                 $Ident = (string) $Channel['objid'];
             }
@@ -752,7 +312,7 @@ class PRTGSensor extends IPSModuleStrict
             }
             $vid = $this->FindIDForIdent($Ident);
             if ($vid) {
-                if ($this->ReadPropertyBoolean('AutoRenameChannels') && (IPS_GetName($vid)) != $Channel['name']) {
+                if ($this->ReadPropertyBoolean(\prtg\Property::AutoRenameChannels) && (IPS_GetName($vid)) != $Channel['name']) {
                     IPS_SetName($vid, $Channel['name']);
                 }
                 $VarType = IPS_GetVariable($vid)['VariableType'];
@@ -778,6 +338,34 @@ class PRTGSensor extends IPSModuleStrict
             $this->MaintainVariable($Ident, $Channel['name'], $Data['VarType'], $Data['Presentation'], $Channel['objid'], true);
             $this->SetValue($Ident, $Data['Data']);
         }
+    }
+
+    /**
+     * GetVariableData
+     *
+     * Ermittelt aus den Kanaldaten von PRTG den Wert, den Variablentyp und die Darstellung.
+     *
+     * @param  array $Value Kanal aus table.json (lastvalue, lastvalue_raw, name, objid) und 'Ignore'
+     * @return array|bool Array mit 'Data', 'Presentation', 'VarType' und 'Text' (Anzeigewert), false ohne Daten
+     */
+    private function GetVariableData(array $Value): array|bool
+    {
+        if (!array_key_exists('lastvalue_raw', $Value)) {
+            $this->LogMessage(sprintf($this->Translate('Channel "%s (%s)", lastvalue_raw not found!'), $Value['name'], IPS_GetLocation($this->InstanceID)), KL_ERROR);
+            return false;
+        }
+        $Parsed = \prtg\ChannelValue::Parse((string) $Value['lastvalue'], $Value['lastvalue_raw']);
+        if ($Parsed === null) {
+            return false;
+        }
+        if (!$Parsed['HasUnit'] && preg_match('/[0-9]/', (string) $Value['lastvalue']) && !$Value['Ignore']) {
+            $this->LogMessage(sprintf($this->Translate("Value without suffix in channel \"%s (%s)\" detected.\r\nPlease check the PRTG channel configuration."), $Value['name'], IPS_GetLocation($this->InstanceID)), KL_ERROR);
+        }
+        $Result = \prtg\Presentations::Channel($Parsed['Kind'], (string) $Parsed['Unit'], fn (string $Text): string => $this->Translate($Text));
+        $Result['Data'] = $Parsed['Value'];
+        $Result['Text'] = (string) $Value['lastvalue'];
+        $this->AddChannelSuffix($Value, $Parsed['Unit'], $this->GetVariableTypeName($Result['VarType']));
+        return $Result;
     }
 
     /**
@@ -824,18 +412,6 @@ class PRTGSensor extends IPSModuleStrict
             VARIABLETYPE_STRING  => 'String',
             default              => 'Unknown',
         };
-    }
-
-    /**
-     * GetSummary
-     *
-     * Liest die eigene Zusammenfassung, um sie nur bei Änderung neu zu schreiben.
-     *
-     * @return string Aktuelle Zusammenfassung der Instanz
-     */
-    private function GetSummary(): string
-    {
-        return IPS_GetObject($this->InstanceID)['ObjectSummary'];
     }
 
     /**
@@ -914,7 +490,7 @@ class PRTGSensor extends IPSModuleStrict
      */
     private function GetChannelOverwrite(int $objid): bool
     {
-        $Ignored = json_decode($this->ReadAttributeString('IgnoredChannels'), true);
+        $Ignored = json_decode($this->ReadAttributeString(\prtg\Attribute::IgnoredChannels), true);
         return is_array($Ignored) && in_array($objid, $Ignored, true);
     }
 
@@ -930,19 +506,18 @@ class PRTGSensor extends IPSModuleStrict
     private function SetChannelOverwrite(int $objid, bool $Ignore): void
     {
         // Dauerhaft im Attribut, die Kanalübersicht im Buffer zeigt den Stand nur an.
-        $Ignored = json_decode($this->ReadAttributeString('IgnoredChannels'), true);
+        $Ignored = json_decode($this->ReadAttributeString(\prtg\Attribute::IgnoredChannels), true);
         $Ignored = array_values(array_diff(is_array($Ignored) ? $Ignored : [], [$objid]));
         if ($Ignore) {
             $Ignored[] = $objid;
         }
-        $this->WriteAttributeString('IgnoredChannels', json_encode($Ignored));
+        $this->WriteAttributeString(\prtg\Attribute::IgnoredChannels, json_encode($Ignored));
         $Channels = $this->Channels;
         if (array_key_exists($objid, $Channels)) {
             $Channels[$objid]['Ignore'] = $Ignore;
         }
         $this->Channels = $Channels;
     }
-
 }
 
 /* @} */

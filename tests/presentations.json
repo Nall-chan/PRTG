@@ -1,0 +1,175 @@
+{
+    "_comment": "Parameter der Darstellungen laut SDK-Doku (https://www.symcon.de/de/service/dokumentation/entwicklerbereich/sdk-tools/sdk-php/darstellungen/), keine weiteren. common = für alle Variablentypen, types = je Variablentyp (0 Boolean, 1 Integer, 2 Float, 3 String). Typen: string, int, bool, number (Integer oder Float), value (Typ der Variable). Listen (OPTIONS, INTERVALS) mit ihren Feldern; jeder Eintrag muss alle Felder enthalten.",
+    "{3319437D-7CDE-699D-750A-3C6A3841FA75}": {
+        "name": "Wertanzeige",
+        "common": {
+            "ICON": "string",
+            "COLOR": "int",
+            "PREFIX": "string",
+            "SUFFIX": "string"
+        },
+        "types": {
+            "0": {
+                "MULTILINE": "bool",
+                "OPTIONS": {
+                    "Value": "value",
+                    "Caption": "string",
+                    "IconActive": "bool",
+                    "IconValue": "string",
+                    "ColorActive": "bool",
+                    "ColorValue": "int"
+                }
+            },
+            "1": {
+                "USAGE_TYPE": "int",
+                "PERCENTAGE": "bool",
+                "MIN": "number",
+                "MAX": "number",
+                "THOUSANDS_SEPARATOR": "string",
+                "DIGITS": "int",
+                "DECIMAL_SEPARATOR": "string",
+                "INTERVALS_ACTIVE": "bool",
+                "INTERVALS": {
+                    "IntervalMinValue": "number",
+                    "IntervalMaxValue": "number",
+                    "ConstantActive": "bool",
+                    "ConstantValue": "string",
+                    "ConversionFactor": "number",
+                    "PrefixActive": "bool",
+                    "PrefixValue": "string",
+                    "SuffixActive": "bool",
+                    "SuffixValue": "string",
+                    "DigitsActive": "bool",
+                    "DigitsValue": "int",
+                    "IconActive": "bool",
+                    "IconValue": "string",
+                    "ColorActive": "bool",
+                    "ColorValue": "int"
+                }
+            },
+            "2": {
+                "USAGE_TYPE": "int",
+                "PERCENTAGE": "bool",
+                "MIN": "number",
+                "MAX": "number",
+                "THOUSANDS_SEPARATOR": "string",
+                "DIGITS": "int",
+                "DECIMAL_SEPARATOR": "string",
+                "INTERVALS_ACTIVE": "bool",
+                "INTERVALS": {
+                    "IntervalMinValue": "number",
+                    "IntervalMaxValue": "number",
+                    "ConstantActive": "bool",
+                    "ConstantValue": "string",
+                    "ConversionFactor": "number",
+                    "PrefixActive": "bool",
+                    "PrefixValue": "string",
+                    "SuffixActive": "bool",
+                    "SuffixValue": "string",
+                    "DigitsActive": "bool",
+                    "DigitsValue": "int",
+                    "IconActive": "bool",
+                    "IconValue": "string",
+                    "ColorActive": "bool",
+                    "ColorValue": "int"
+                }
+            },
+            "3": {
+                "MULTILINE": "bool",
+                "OPTIONS": {
+                    "Value": "value",
+                    "Caption": "string",
+                    "IconActive": "bool",
+                    "IconValue": "string",
+                    "ColorActive": "bool",
+                    "ColorValue": "int"
+                }
+            }
+        }
+    },
+    "{60AE6B26-B3E2-BDB1-A3A1-BE232940664B}": {
+        "name": "Schalter",
+        "common": {
+            "USE_ICON_FALSE": "bool",
+            "ICON_TRUE": "string",
+            "ICON_FALSE": "string",
+            "GLOW_COLOR": "int",
+            "GLOW_INTENSITY": "int",
+            "USAGE_TYPE": "int"
+        },
+        "types": {
+            "0": {}
+        }
+    },
+    "{497C4845-27FA-6E4F-AE37-5D951D3BDBF9}": {
+        "name": "Datum/Uhrzeit",
+        "common": {
+            "DATE": "int",
+            "MONTH_TEXT": "bool",
+            "DAY_OF_THE_WEEK": "bool",
+            "TIME": "int"
+        },
+        "types": {
+            "1": {},
+            "2": {}
+        }
+    },
+    "{52D9E126-D7D2-2CBB-5E62-4CF7BA7C5D82}": {
+        "name": "Aufzählung",
+        "common": {
+            "ICON": "string",
+            "LAYOUT": "int",
+            "DISPLAY": "int"
+        },
+        "types": {
+            "0": {
+                "OPTIONS": {
+                    "Value": "value",
+                    "Caption": "string",
+                    "IconActive": "bool",
+                    "IconValue": "string",
+                    "Color": "int"
+                }
+            },
+            "1": {
+                "OPTIONS": {
+                    "Value": "value",
+                    "Caption": "string",
+                    "IconActive": "bool",
+                    "IconValue": "string",
+                    "Color": "int"
+                }
+            },
+            "2": {
+                "OPTIONS": {
+                    "Value": "value",
+                    "Caption": "string",
+                    "IconActive": "bool",
+                    "IconValue": "string",
+                    "Color": "int"
+                }
+            },
+            "3": {
+                "OPTIONS": {
+                    "Value": "value",
+                    "Caption": "string",
+                    "IconActive": "bool",
+                    "IconValue": "string",
+                    "Color": "int"
+                }
+            }
+        }
+        },
+    "{08A6AF76-394E-D354-48D5-BFC690488E4E}": {
+        "name": "Dauer",
+        "common": {
+            "COUNTDOWN_TYPE": "int",
+            "FORMAT": "int",
+            "MILLISECONDS": "bool"
+        },
+        "types": {
+            "1": {},
+            "2": {}
+        }
+    }
+}
