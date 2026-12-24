@@ -193,8 +193,8 @@ class PRTGNotificationTest extends TestCase
         $Result = $IO->CreateNotification();
         $Second = $IO->CreateNotification();
         $Output = ob_get_clean();
-        $this->stopServer($Process, $Pipes);
-        $this->assertSame('', $Output);
+        $Log = $this->stopServer($Process, $Pipes);
+        $this->assertSame('', $Output, $Log);
         $Lines = explode(PHP_EOL, $Result);
         $this->assertSame(sprintf($IO->Translate('Notification template "%s" (ID %d) created in PRTG.'), $Name, 4002), $Lines[0]);
         $this->assertCount(2, $Lines);
@@ -237,6 +237,7 @@ class PRTGNotificationTest extends TestCase
             . '$u = $_SERVER["REQUEST_URI"] . " "; $p = (string) file_get_contents("php://input");'
             . 'if (($_SERVER["REQUEST_METHOD"] == "POST") && str_starts_with($u, "/editsettings?") && str_contains($p, "url_9=") && str_contains($p, "id=new")) { file_put_contents($f, "1"); }'
             . '$b = ""; foreach ($a[is_file($f) ? 1 : 0] as $k => $v) { if (preg_match("/[?&]" . preg_quote($k, "/") . "(&|\\s)/", $u)) { $b = $v; } }'
+            . 'file_put_contents(' . var_export($Base . '.req', true) . ', $_SERVER["REQUEST_METHOD"] . " " . $u . strlen($p) . " " . substr($p, 0, 60) . " -> " . (is_file($f) ? 1 : 0) . "/" . strlen($b) . "\n", FILE_APPEND);'
             . 'header("Content-Type: text/html"); echo $b;';
         file_put_contents($Base . '.php', $Router);
         // Freien Port ermitteln
@@ -258,13 +259,15 @@ class PRTGNotificationTest extends TestCase
         return 'http://' . $Address . '/';
     }
 
-    private function stopServer(mixed $Process, mixed $Pipes): void
+    private function stopServer(mixed $Process, mixed $Pipes): string
     {
         proc_terminate($Process);
         proc_close($Process);
-        foreach (['.json', '.flag', '.php', '.log'] as $Extension) {
+        $Log = (string) @file_get_contents($Pipes[0] . '.req');
+        foreach (['.json', '.flag', '.php', '.log', '.req'] as $Extension) {
             @unlink($Pipes[0] . $Extension);
         }
+        return $Log;
     }
 
     private static function templateForm(string $Name, string $Url, bool $Active = true, bool $HttpActive = true, int $Method = 1, string $Payload = "%deviceid\r\n%sensorid"): string
