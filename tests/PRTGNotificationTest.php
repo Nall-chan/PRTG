@@ -235,7 +235,7 @@ class PRTGNotificationTest extends TestCase
         @unlink($Base . '.flag');
         $Router = '<?php $a = json_decode(file_get_contents(' . var_export($Base . '.json', true) . '), true); $f = ' . var_export($Base . '.flag', true) . ';'
             . '$u = $_SERVER["REQUEST_URI"] . " "; $p = (string) file_get_contents("php://input");'
-            . 'if (($_SERVER["REQUEST_METHOD"] == "POST") && str_starts_with($u, "/editsettings?") && str_contains($p, "url_9=") && str_contains($p, "id=new")) { file_put_contents($f, "1"); }'
+            . 'if (($_SERVER["REQUEST_METHOD"] == "POST") && str_starts_with($u, "/editsettings") && str_contains($p, "url_9=") && str_contains($p, "id=new")) { file_put_contents($f, "1"); }'
             . '$b = ""; foreach ($a[is_file($f) ? 1 : 0] as $k => $v) { if (preg_match("/[?&]" . preg_quote($k, "/") . "(&|\\s)/", $u)) { $b = $v; } }'
             . 'file_put_contents(' . var_export($Base . '.req', true) . ', $_SERVER["REQUEST_METHOD"] . " " . $u . strlen($p) . " " . substr($p, 0, 60) . " -> " . (is_file($f) ? 1 : 0) . "/" . strlen($b) . "\n", FILE_APPEND);'
             . 'header("Content-Type: text/html"); echo $b;';
