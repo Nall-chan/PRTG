@@ -227,6 +227,8 @@ class PRTGNotificationTest extends TestCase
         $Code = '$a = json_decode(base64_decode("' . base64_encode(json_encode([$Before, $After])) . '"), true); $n = 0;'
             . '$s = stream_socket_server("tcp://127.0.0.1:0"); echo stream_socket_get_name($s, false), "\n";'
             . 'for ($i = 0; $i < ' . $Requests . '; $i++) { $c = stream_socket_accept($s, 5); if (!$c) { break; } $r = fread($c, 9999); $b = "";'
+            // Den Rumpf eines POST sendet cURL je nach Plattform in einem eigenen Paket.
+            . 'if (preg_match("/Content-Length: (\d+)/i", $r, $m)) { while (strlen($r) - strpos($r, "\r\n\r\n") - 4 < (int) $m[1]) { $x = fread($c, 9999); if (($x === false) || ($x === "")) { break; } $r .= $x; } }'
             . 'if (str_starts_with($r, "POST /editsettings?") && str_contains($r, "url_9=") && str_contains($r, "id=new")) { $n = 1; }'
             . 'foreach ($a[$n] as $k => $v) { if (preg_match("/[?&]" . preg_quote($k, "/") . "(&|\\s)/", $r)) { $b = $v; } }'
             . 'fwrite($c, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " . strlen($b) . "\r\n\r\n" . $b); fclose($c); }';

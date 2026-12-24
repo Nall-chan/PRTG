@@ -89,6 +89,8 @@ final class Attribute
 {
     public const ConsumerAddress = 'ConsumerAddress';
     public const IgnoredChannels = 'IgnoredChannels';
+    /** Kanäle im Graphen der Kachel (Liste der Kanal-IDs als JSON, leer = Primärkanal von PRTG). */
+    public const ChartChannels = 'ChartChannels';
 }
 
 /**
@@ -100,6 +102,10 @@ final class Action
     public const KernelReady = 'KernelReady';
     public const ShowInterval = 'ShowIntervall';
     public const SetIgnoreMismatch = 'SetIgnoreMismatch';
+    /** Kachel: Daten neu senden. */
+    public const TileReload = 'TileReload';
+    /** Kachel: Verlaufsdaten eines Zeitraums anfordern. */
+    public const TileHistory = 'TileHistory';
 }
 
 /**

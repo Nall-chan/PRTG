@@ -107,6 +107,17 @@ Es wird automatisch die Konfiguration für den benötigten [IO](PRTGIO/README.md
 
 ### 2. Changelog
 
+**Version 2.80:**  
+
+**Neue Funktionen**  
+
+- Sensor: Eigene Kachel für die Kachel Visualisierung mit Zustand, Bedienung, Verlaufsgraphen ausgewählter Kanäle und der Liste aller Kanäle. Die Verlaufsdaten kommen aus PRTG (Zeiträume 2 Stunden, 2 Tage, 30 Tage und 365 Tage), ein Archiv in Symcon ist nicht nötig.  
+- Sensor: In der Kanalübersicht legt `Graph in der Kachel` fest, welche Kanäle die Kachel ab Werk als Graph zeigt (ohne Auswahl der Primärkanal von PRTG).  
+
+**Geändertes Verhalten**  
+
+- Sensor: Vorhandene Kacheln von Sensor-Instanzen zeigen die neue Kachel. Die bisherige Liste der Statusvariablen lässt sich in der Visualisierung an der Kachel wieder einstellen.  
+
 **Version 2.73:**  
 
 **Neue Funktionen**  

@@ -25,15 +25,29 @@ require_once __DIR__ . '/../libs/PRTGHelper.php';
  * @copyright     2025 Michael Tröger
  * @license       Custom Non-Commercial Share-Alike License (see LICENSE)
  *
- * @version       2.73
+ * @version       2.80
  *
  * @example <b>Ohne</b>
  *
  * @property int $Interval Intervall des Sensors in PRTG in Sekunden
- * @property array $Channels Kanalübersicht für das Formular (Laufzeitdaten)
+ * @property array $Channels Kanalübersicht für das Formular und die Kachel (Laufzeitdaten)
+ * @property int $PrimaryChannel Kanal-ID des Primärkanals in PRTG, UnknownChannel solange nicht abgefragt
+ * @property int $LastUpdate Zeitpunkt der letzten erfolgreichen Abfrage (Unix)
+ * @property array $History2h Zwischenspeicher der Verlaufsdaten (2 Stunden)
+ * @property array $History2d Zwischenspeicher der Verlaufsdaten (2 Tage)
+ * @property array $History30d Zwischenspeicher der Verlaufsdaten (30 Tage)
+ * @property array $History365d Zwischenspeicher der Verlaufsdaten (365 Tage)
  */
 class PRTGSensor extends \prtg\PRTGObject
 {
+    use \prtg\Tile;
+
+    /** Wert von PrimaryChannel, solange der Primärkanal nicht abgefragt wurde. */
+    private const UnknownChannel = -9999;
+
+    /** Präfix der Buffer mit den Verlaufsdaten je Zeitraum. */
+    private const HistoryBuffer = 'History';
+
     /** Kanäle mit einer ID unter diesem Wert (z.B. Ausfallzeit, -4) werden nicht als Variable angelegt. */
     private const FirstChannelId = -3;
 
@@ -56,8 +70,10 @@ class PRTGSensor extends \prtg\PRTGObject
         $this->RegisterPropertyBoolean(\prtg\Property::UseInterval, false);
         // Kanäle mit gesetztem „Ignoriere Einheit und Typ“ (objid-Liste als JSON).
         $this->RegisterAttributeString(\prtg\Attribute::IgnoredChannels, '[]');
+        $this->RegisterAttributeString(\prtg\Attribute::ChartChannels, '');
         $this->Interval = 0;
         $this->Channels = [];
+        $this->ResetTileBuffers();
     }
 
     /**
@@ -78,6 +94,8 @@ class PRTGSensor extends \prtg\PRTGObject
         $this->MigrateIgnoredChannels();
         $this->Interval = 0;
         $this->Channels = [];
+        $this->ResetTileBuffers();
+        $this->RegisterTile();
         $this->MaintainStateVariables();
         if ($this->ReadPropertyBoolean(\prtg\Property::ShowAckButton)) {
             $this->MaintainVariable(
@@ -178,6 +196,16 @@ class PRTGSensor extends \prtg\PRTGObject
             case \prtg\Action::SetIgnoreMismatch:
                 $Data = json_decode($Value, true);
                 $this->SetChannelOverwrite($Data['objid'], $Data['Ignore']);
+                if (array_key_exists('Chart', $Data)) {
+                    $this->SetChartChannel((int) $Data['objid'], (bool) $Data['Chart']);
+                }
+                return true;
+            case \prtg\Action::TileReload:
+                $this->RequestPrimaryChannel();
+                $this->PushTile();
+                return true;
+            case \prtg\Action::TileHistory:
+                $this->PushHistory((string) $Value);
                 return true;
         }
         return false;
@@ -209,10 +237,83 @@ class PRTGSensor extends \prtg\PRTGObject
             $this->LastRequestError = 'No PRTG object ID configured';
             return false;
         }
-        if ($this->RequestSensorState()) {
-            return $this->RequestChannelState();
+        if ($this->RequestSensorState() && $this->RequestChannelState()) {
+            $this->LastUpdate = time();
+            $this->PushTile();
+            return true;
         }
         return false;
+    }
+    /**
+     * GetTileData
+     *
+     * Daten der Kachel: Zustand, Bedienung und Kanäle mit aktuellem Wert.
+     *
+     * @return array Daten
+     */
+    protected function GetTileData(): array
+    {
+        $State = (int) $this->GetValue(\prtg\Variables::State);
+        $StateId = $this->FindIDForIdent(\prtg\Variables::State);
+        $Chart = $this->GetChartChannels();
+        $Channels = [];
+        foreach ($this->Channels as $Channel) {
+            if (!isset($Channel['objid'], $Channel['Name']) || ($Channel['objid'] < self::FirstChannelId)) {
+                continue;
+            }
+            $Id = (int) $Channel['objid'];
+            $VariableId = $this->FindIDForIdent((string) (($Id < 0) ? $Id + self::NegativeChannelOffset : $Id));
+            $Channels[] = [
+                'id'      => $Id,
+                'name'    => ($VariableId > 0) ? IPS_GetName($VariableId) : (string) $Channel['Name'],
+                'text'    => ($VariableId > 0) ? $this->GetFormattedValue($VariableId) : (string) ($Channel['Data'] ?? ''),
+                'suffix'  => (string) ($Channel['Suffix'] ?? ''),
+                'kind'    => (string) ($Channel['Kind'] ?? ''),
+                'chart'   => (float) ($Channel['Factor'] ?? 0.0) != 0.0,
+                'on'      => in_array($Id, $Chart, true),
+                'primary' => $Id === $this->PrimaryChannel
+            ];
+        }
+        usort($Channels, fn (array $A, array $B): int => $A['id'] <=> $B['id']);
+        $Ranges = [];
+        foreach (array_keys(\prtg\History::Ranges) as $Range) {
+            $Ranges[] = ['key' => $Range, 'refresh' => \prtg\History::GetCacheSeconds($Range, $this->GetIntervalSeconds())];
+        }
+        return [
+            'state'      => [
+                'value' => $State,
+                'text'  => ($StateId > 0) ? $this->GetFormattedValue($StateId) : '',
+                'color' => \prtg\Presentations::States[$State][2] ?? -1,
+                'alarm' => in_array($State, [\prtg\State::Down, \prtg\State::DownPartial], true)
+            ],
+            'monitoring' => $this->GetTileSwitch(\prtg\Variables::ActionButton),
+            'ack'        => $this->GetTileSwitch(\prtg\Variables::AckButton),
+            'updated'    => $this->LastUpdate,
+            'channels'   => $Channels,
+            'ranges'     => $Ranges
+        ];
+    }
+
+    /**
+     * GetTileTextKeys
+     *
+     * Englische Texte des Kachel-Skripts.
+     *
+     * @return string[] Texte
+     */
+    protected function GetTileTextKeys(): array
+    {
+        return ['Monitoring', 'Acknowledge alarm', 'Channels', 'Chart', 'No data', 'No channel selected', 'Loading', 'Updated', '2 hours', '2 days', '30 days', '365 days'];
+    }
+
+    /**
+     * GetTileScriptFile
+     *
+     * @return string Skript der Kachel
+     */
+    protected function GetTileScriptFile(): string
+    {
+        return __DIR__ . '/tile.js';
     }
 
     /**
@@ -364,7 +465,16 @@ class PRTGSensor extends \prtg\PRTGObject
         $Result = \prtg\Presentations::Channel($Parsed['Kind'], (string) $Parsed['Unit'], fn (string $Text): string => $this->Translate($Text));
         $Result['Data'] = $Parsed['Value'];
         $Result['Text'] = (string) $Value['lastvalue'];
-        $this->AddChannelSuffix($Value, $Parsed['Unit'], $this->GetVariableTypeName($Result['VarType']));
+        // Faktor vom Rohwert zur Zahl in der angezeigten Einheit (z.B. MByte): Die Verlaufsdaten von PRTG haben
+        // dieselbe Skalierung wie lastvalue_raw, die Graphen zeigen die Einheit des Kanals.
+        // Bei Rohwert 0 ist er nicht bestimmbar, dann bleibt der bisherige.
+        $Tile = ['Kind' => $Parsed['Kind'], 'Suffix' => (string) $Parsed['Unit']];
+        if (!is_numeric($Parsed['Value']) || !is_numeric($Value['lastvalue_raw'])) {
+            $Tile['Factor'] = 0.0;
+        } elseif ((float) $Value['lastvalue_raw'] != 0.0) {
+            $Tile['Factor'] = (float) $Parsed['Value'] / (float) $Value['lastvalue_raw'] / \prtg\ChannelValue::GetDisplayFactor((string) $Parsed['Unit']);
+        }
+        $this->AddChannelSuffix($Value, $Parsed['Unit'], $this->GetVariableTypeName($Result['VarType']), $Tile);
         return $Result;
     }
 
@@ -422,9 +532,10 @@ class PRTGSensor extends \prtg\PRTGObject
      * @param array $ChannelData Kanal aus table.json
      * @param string $Unit Erkannte Einheit (leer = keine erkannt)
      * @param string $ChannelVarTyp Zur Einheit passender Variablentyp
+     * @param array $Tile Angaben für die Kachel (Kind, Suffix, Factor)
      * @return void
      */
-    private function AddChannelSuffix(array $ChannelData, string $Unit = '', string $ChannelVarTyp = ''): void
+    private function AddChannelSuffix(array $ChannelData, string $Unit = '', string $ChannelVarTyp = '', array $Tile = []): void
     {
         $Channels = $this->Channels;
         if (!array_key_exists($ChannelData['objid'], $Channels)) {
@@ -436,6 +547,7 @@ class PRTGSensor extends \prtg\PRTGObject
         $Channels[$ChannelData['objid']]['Name'] = $ChannelData['name'];
         $Channels[$ChannelData['objid']]['Data'] = $ChannelData['lastvalue'];
         $Channels[$ChannelData['objid']]['Unit'] = ($Unit !== '') ? $Unit : $this->Translate('no Unit detected');
+        $Channels[$ChannelData['objid']] = array_merge(['Factor' => 1.0], $Channels[$ChannelData['objid']], $Tile);
         $this->Channels = $Channels;
     }
 
@@ -474,9 +586,12 @@ class PRTGSensor extends \prtg\PRTGObject
     private function GetChannelOverview(): array
     {
         $Channels = array_values($this->Channels);
+        $Chart = $this->GetChartChannels();
         foreach ($Channels as &$Channel) {
             $Channel['Ignore'] = $this->GetChannelOverwrite((int) $Channel['objid']);
+            $Channel['Chart'] = in_array((int) $Channel['objid'], $Chart, true);
         }
+        unset($Channel);
         return $Channels;
     }
 
@@ -517,6 +632,164 @@ class PRTGSensor extends \prtg\PRTGObject
             $Channels[$objid]['Ignore'] = $Ignore;
         }
         $this->Channels = $Channels;
+    }
+
+    /**
+     * GetFormattedValue
+     *
+     * Formatierter Wert einer Statusvariable. Kann Symcon ihn nicht formatieren, gilt der Wert selbst.
+     *
+     * @param int $VariableId ID der Variable
+     * @return string Anzeigetext
+     */
+    private function GetFormattedValue(int $VariableId): string
+    {
+        try {
+            return GetValueFormatted($VariableId);
+        } catch (\Throwable $Exception) {
+            return (string) GetValue($VariableId);
+        }
+    }
+
+    /**
+     * GetTileSwitch
+     *
+     * Beschreibt eine bedienbare Statusvariable für die Kachel.
+     *
+     * @param string $Ident Ident der Statusvariable
+     * @return array|null null, wenn es die Variable nicht gibt (in der Konfiguration abgewählt)
+     */
+    private function GetTileSwitch(string $Ident): ?array
+    {
+        $VariableId = $this->FindIDForIdent($Ident);
+        if ($VariableId == 0) {
+            return null;
+        }
+        return [
+            'ident'  => $Ident,
+            'name'   => IPS_GetName($VariableId),
+            'value'  => $this->GetValue($Ident),
+            'action' => HasAction($VariableId)
+        ];
+    }
+
+    /**
+     * ResetTileBuffers
+     *
+     * Initialisiert die Buffer der Kachel.
+     *
+     * @return void
+     */
+    private function ResetTileBuffers(): void
+    {
+        $this->PrimaryChannel = self::UnknownChannel;
+        $this->LastUpdate = 0;
+        foreach (array_keys(\prtg\History::Ranges) as $Range) {
+            $this->{self::HistoryBuffer . $Range} = [];
+        }
+    }
+
+    /**
+     * RequestPrimaryChannel
+     *
+     * Fragt einmalig den Primärkanal des Sensors aus PRTG ab (Vorauswahl für den Graphen).
+     * Optionale Zusatzabfrage: Fehler erscheinen nur im Debug.
+     *
+     * @return void
+     */
+    private function RequestPrimaryChannel(): void
+    {
+        if (($this->PrimaryChannel != self::UnknownChannel) || !$this->HasActiveParent()) {
+            return;
+        }
+        $Result = $this->SendData('api/getobjectproperty.htm', [
+            'id'   => $this->ReadPropertyInteger(\prtg\Property::ObjectId),
+            'name' => 'primarychannel'
+        ], '', true);
+        $Channel = \prtg\History::ParsePrimaryChannel((string) ($Result['Payload'] ?? ''));
+        if ($Channel === null) {
+            $this->SendDebug('Primary channel', 'not available', 0);
+            return;
+        }
+        $this->PrimaryChannel = $Channel;
+    }
+
+    /**
+     * GetChartChannels
+     *
+     * Kanäle, die die Kachel ab Werk im Graphen zeigt: die Auswahl aus der Kanalübersicht,
+     * ohne Auswahl der Primärkanal von PRTG.
+     *
+     * @return int[] Kanal-IDs
+     */
+    private function GetChartChannels(): array
+    {
+        $Selected = json_decode($this->ReadAttributeString(\prtg\Attribute::ChartChannels), true);
+        if (is_array($Selected)) {
+            return array_map('intval', $Selected);
+        }
+        return ($this->PrimaryChannel != self::UnknownChannel) ? [$this->PrimaryChannel] : [];
+    }
+
+    /**
+     * SetChartChannel
+     *
+     * Speichert die Auswahl eines Kanals für den Graphen der Kachel.
+     *
+     * @param int  $objid Kanal-ID in PRTG
+     * @param bool $Chart true = im Graphen zeigen
+     * @return void
+     */
+    private function SetChartChannel(int $objid, bool $Chart): void
+    {
+        $Selected = array_values(array_diff($this->GetChartChannels(), [$objid]));
+        if ($Chart) {
+            $Selected[] = $objid;
+        }
+        $this->WriteAttributeString(\prtg\Attribute::ChartChannels, json_encode($Selected));
+        $this->PushTile();
+    }
+
+    /**
+     * PushHistory
+     *
+     * Sendet die Verlaufsdaten eines Zeitraums an die Kachel. PRTG wird nur gefragt, wenn der Zwischenspeicher
+     * abgelaufen ist; Fehler erscheinen als Hinweis in der Kachel.
+     *
+     * @param string $Range Schlüssel des Zeitraums
+     * @return void
+     */
+    private function PushHistory(string $Range): void
+    {
+        if (!array_key_exists($Range, \prtg\History::Ranges)) {
+            $this->PushTileNotice($this->Translate('Invalid Ident'));
+            return;
+        }
+        $Buffer = self::HistoryBuffer . $Range;
+        $History = $this->{$Buffer};
+        $Now = time();
+        if (!isset($History['Stamp']) || (($Now - $History['Stamp']) >= \prtg\History::GetCacheSeconds($Range, $this->GetIntervalSeconds()))) {
+            $Channels = [];
+            foreach ($this->Channels as $Channel) {
+                if (isset($Channel['objid'], $Channel['Name']) && ((float) ($Channel['Factor'] ?? 0.0) != 0.0) && !isset($Channels[$Channel['Name']])) {
+                    $Channels[(string) $Channel['Name']] = ['Id' => (int) $Channel['objid'], 'Factor' => (float) $Channel['Factor']];
+                }
+            }
+            $Result = $this->SendData('api/historicdata.json', \prtg\History::GetQuery($this->ReadPropertyInteger(\prtg\Property::ObjectId), $Range, $Now));
+            if (!array_key_exists('histdata', $Result)) {
+                $this->PushTileNotice($this->Translate(($this->LastRequestError != '') ? $this->LastRequestError : 'PRTG not reachable'));
+                return;
+            }
+            $History = \prtg\History::Decode($Result, $Channels, $Now - \prtg\History::Ranges[$Range]['Seconds'], $Now) + ['Stamp' => $Now];
+            $this->{$Buffer} = $History;
+        }
+        $this->PushTileMessage('history', [
+            'range'  => $Range,
+            'stamp'  => $History['Stamp'],
+            'from'   => $History['Stamp'] - \prtg\History::Ranges[$Range]['Seconds'],
+            'time'   => $History['Time'],
+            'values' => (object) $History['Values']
+        ]);
     }
 }
 

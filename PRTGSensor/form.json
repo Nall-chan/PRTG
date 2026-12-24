@@ -93,11 +93,19 @@
                     "edit": {
                         "type": "CheckBox"
                     }
+                },
+                {
+                    "caption": "Chart in tile",
+                    "name": "Chart",
+                    "width": "160px",
+                    "edit": {
+                        "type": "CheckBox"
+                    }
                 }
             ],
             "onEdit": [
                 "IPS_RequestAction($id, 'SetIgnoreMismatch', ",
-                "  json_encode(['objid' => $Channels['objid'], 'Ignore' => (bool)$Channels['Ignore']])",
+                "  json_encode(['objid' => $Channels['objid'], 'Ignore' => (bool)$Channels['Ignore'], 'Chart' => (bool)$Channels['Chart']])",
                 ");"
             ],
             "values": []

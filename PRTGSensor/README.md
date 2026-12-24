@@ -35,6 +35,7 @@ Einbindung eines Sensors aus PRTG in Symcon.
 - Darstellen der Werte aller Kanäle des Sensors in eigenen Statusvariablen.  
 - Pausieren und Fortsetzen der Überwachung über die Visualisierung, Aktionen und PHP-Skripte.  
 - Bestätigen von Alarmen über die Visualisierung, Aktionen und PHP-Skripte.  
+- Eigene Kachel für die Kachel Visualisierung mit Zustand, Bedienung und Verlaufsgraphen der Kanäle (Daten aus PRTG).  
 
 ## 2. Voraussetzungen
 
@@ -95,6 +96,8 @@ Mit dem Haken `Ignoriere Einheit und Typ` werden diese Meldungen für einen Kana
 > [!TIP]
 > Den Haken `Ignoriere Einheit und Typ` nur in Ausnahmefällen setzen. Besser die korrekte Einheit in PRTG in den Einstellungen des Kanals eintragen.
 
+Mit dem Haken `Graph in der Kachel` wird festgelegt, welche Kanäle die [Kachel](#kachel-visualisierung) ab Werk als Graph zeigt. Ohne eine Auswahl ist es der Primärkanal des Sensors in PRTG. Die Auswahl wirkt sofort und bleibt nach einem Neustart von Symcon erhalten.  
+
 ## 5. Statusvariablen
 
 | Name               |   Typ   | Ident         | Beschreibung                                                                      |
@@ -146,7 +149,28 @@ Hier ein Beispiel eines HTTP-Sensors.
 
 ### Kachel Visualisierung
 
-![Kachel Beispiel](imgs/tile_list.png)  
+Die Instanz hat eine eigene Kachel. Sie zeigt links den Wert des Primärkanals, den Zustand des Sensors, den Schalter `Überwachung`, bei einem Fehler die Schaltfläche `Alarm bestätigen` und den Stand der letzten Abfrage (ein Klick fragt den Sensor neu ab). Rechts stehen die Verlaufsgraphen der gewählten Kanäle und darunter alle Kanäle mit ihrem aktuellen Wert.  
+
+![Kachel 7 x 4](imgs/tile_instance_7x4.png)  
+
+- Der Zeitraum der Graphen wird über die Auswahl `2 Stunden`, `2 Tage`, `30 Tage` und `365 Tage` gewählt.  
+- Ein Klick auf einen Kanal in der Liste nimmt ihn in die Graphen auf oder entfernt ihn. Diese Auswahl und der Zeitraum werden je Gerät im Browser gemerkt. Die Vorauswahl stammt aus der [Kanalübersicht](#kanalübersicht) der Instanz.  
+- Jeder Kanal hat einen eigenen Graphen mit eigener Skala (der Wertebereich des Zeitraums steht rechts oben). Beim Überfahren zeigen alle Graphen den Wert zum selben Zeitpunkt.  
+- Graphen gibt es für Kanäle mit Zahlenwert.  
+
+Die Verlaufsdaten kommen aus PRTG und nicht aus dem Archiv von Symcon; die Variablen der Kanäle müssen dafür nicht archiviert werden. Abgefragt wird nur, solange eine Kachel mit Graphen sichtbar ist. Längere Zeiträume liefert PRTG gemittelt (2 Tage in 5 Minuten, 30 Tage stündlich, 365 Tage täglich), die Instanz speichert die Antworten zwischen (kurze Zeiträume für ein Abfrageintervall, lange für eine Stunde).  
+
+> [!NOTE]
+> Die Zeitangaben der Verlaufsdaten stammen von PRTG. Der in der IO-Instanz eingetragene PRTG-Benutzer und Symcon sollten dieselbe Zeitzone verwenden.
+
+In kleinen Kacheln entfällt ein Teil der Anzeige:  
+
+![Kachel 3 x 2](imgs/tile_instance_3x2.png)  
+![Kachel 1 x 1](imgs/tile_instance_1x1.png)  
+
+Ob die eigene Kachel oder die Liste der Statusvariablen erscheint, wird in der Visualisierung an der Kachel eingestellt. Die Darstellung `Liste`:  
+
+![Kachel Liste](imgs/tile_list.png)  
 
 ### WebFront Visualisierung
 

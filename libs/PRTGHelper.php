@@ -24,6 +24,8 @@ eval('declare(strict_types=1);namespace prtg {?>' . file_get_contents(__DIR__ . 
 require_once __DIR__ . '/PRTGConstants.php';
 require_once __DIR__ . '/PRTGPresentations.php';
 require_once __DIR__ . '/PRTGRequest.php';
+require_once __DIR__ . '/PRTGHistory.php';
+require_once __DIR__ . '/PRTGTile.php';
 
 /**
  * ParentStatus Trait für PRTGSensors und PRTGDevices.

@@ -163,6 +163,18 @@ class ChannelValue
     }
 
     /**
+     * Faktor von der Zahl im Anzeigewert zum Wert in der Grundeinheit (z.B. 1048576 bei MByte).
+     *
+     * @param string $Unit Einheit aus dem Anzeigewert
+     *
+     * @return int Faktor, 1 ohne Umrechnung
+     */
+    public static function GetDisplayFactor(string $Unit): int
+    {
+        return self::DisplayFactors[$Unit] ?? 1;
+    }
+
+    /**
      * Wandelt einen Rohwert im internen PRTG-Format („ganzzahliger Teil × 10 + Nachkommaanteil“) um.
      *
      * @param float $Raw Rohwert im internen Format, z.B. 930.4

@@ -55,6 +55,22 @@
             "Variable type mismatch for channel \"%s (%s)\"\r\nExpected %s but got %s": "Variablentyp stimmt nicht überein für Kanal \"%s (%s)\"\r\nErwartet wurde %s aber erhalten %s",
             "Channel \"%s (%s)\", lastvalue_raw not found!": "Kanal \"%s (%s)\", lastvalue_raw nicht gefunden!",
             "Value without suffix in channel \"%s (%s)\" detected.\r\nPlease check the PRTG channel configuration.": "Wert ohne Suffix in Kanal \"%s (%s)\" erkannt.\r\nBitte prüfen Sie die PRTG-Kanal-Konfiguration.",
+            "Chart in tile": "Graph in der Kachel",
+            "Channels": "Kanäle",
+            "Chart": "Graph",
+            "No data": "Keine Daten",
+            "No channel selected": "Kein Kanal gewählt",
+            "Loading": "Lädt",
+            "Updated": "Stand",
+            "2 hours": "2 Stunden",
+            "2 days": "2 Tage",
+            "30 days": "30 Tage",
+            "365 days": "365 Tage",
+            "Entries": "Einträge",
+            "All": "Alle",
+            "Cancel": "Abbrechen",
+            "OK": "OK",
+            "Link copied": "Link kopiert",
             "Donations in support of the author are accepted here:": "Schenkungen als Unterstützung für den Autor werden hier akzeptiert:"
         }
     }

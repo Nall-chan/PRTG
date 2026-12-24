@@ -51,7 +51,7 @@ final class Presentations
     /**
      * Zustände von PRTG: Wert => [Text, Symbol, Farbe].
      */
-    private const States = [
+    public const States = [
         State::Unknown            => ['Unknown', 'question', self::ColorGray],
         State::Scanning           => ['Scanning', 'Information', self::ColorGray],
         State::Up                 => ['Up', 'check', self::ColorGreen],
