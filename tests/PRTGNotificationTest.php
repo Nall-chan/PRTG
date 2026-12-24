@@ -188,10 +188,13 @@ class PRTGNotificationTest extends TestCase
         // 2 Abfragen vorher, POST, 3 Abfragen danach; ein zweiter Aufruf liest 3 und legt nichts an.
         $IO->Url = $this->startServer($Before, $After, 9, $Process, $Pipes);
         $IO->State = IS_ACTIVE;
+        // Meldungen (echo) mitlesen: Sie nennen den Grund, wenn das Anlegen scheitert.
+        ob_start();
         $Result = $IO->CreateNotification();
         $Second = $IO->CreateNotification();
-        fclose($Pipes[1]);
-        proc_close($Process);
+        $Output = ob_get_clean();
+        $this->stopServer($Process, $Pipes);
+        $this->assertSame('', $Output);
         $Lines = explode(PHP_EOL, $Result);
         $this->assertSame(sprintf($IO->Translate('Notification template "%s" (ID %d) created in PRTG.'), $Name, 4002), $Lines[0]);
         $this->assertCount(2, $Lines);
@@ -213,8 +216,7 @@ class PRTGNotificationTest extends TestCase
         ob_start();
         $Result = $IO->CreateNotification();
         $Output = ob_get_clean();
-        fclose($Pipes[1]);
-        proc_close($Process);
+        $this->stopServer($Process, $Pipes);
         $this->assertSame('', $Result);
         $this->assertStringStartsWith($IO->Translate('The notification template could not be created in PRTG (missing rights of the PRTG user?).'), $Output);
     }
@@ -222,18 +224,47 @@ class PRTGNotificationTest extends TestCase
     /**
      * Startet einen lokalen Testserver, der nach einem POST an editsettings (mit url_9) auf die zweiten Antworten wechselt.
      */
+    /**
+     * Startet den eingebauten Webserver von PHP mit einem Router, der die Antworten liefert.
+     * Nach dem POST an editsettings gelten die Antworten aus $After (Merker in einer Datei, je Anfrage ein neuer Lauf des Routers).
+     */
     private function startServer(array $Before, array $After, int $Requests, mixed &$Process, mixed &$Pipes): string
     {
-        $Code = '$a = json_decode(base64_decode("' . base64_encode(json_encode([$Before, $After])) . '"), true); $n = 0;'
-            . '$s = stream_socket_server("tcp://127.0.0.1:0"); echo stream_socket_get_name($s, false), "\n";'
-            . 'for ($i = 0; $i < ' . $Requests . '; $i++) { $c = stream_socket_accept($s, 5); if (!$c) { break; } $r = fread($c, 9999); $b = "";'
-            // Den Rumpf eines POST sendet cURL je nach Plattform in einem eigenen Paket.
-            . 'if (preg_match("/Content-Length: (\d+)/i", $r, $m)) { while (strlen($r) - strpos($r, "\r\n\r\n") - 4 < (int) $m[1]) { $x = fread($c, 9999); if (($x === false) || ($x === "")) { break; } $r .= $x; } }'
-            . 'if (str_starts_with($r, "POST /editsettings?") && str_contains($r, "url_9=") && str_contains($r, "id=new")) { $n = 1; }'
-            . 'foreach ($a[$n] as $k => $v) { if (preg_match("/[?&]" . preg_quote($k, "/") . "(&|\\s)/", $r)) { $b = $v; } }'
-            . 'fwrite($c, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " . strlen($b) . "\r\n\r\n" . $b); fclose($c); }';
-        $Process = proc_open([PHP_BINARY, '-r', $Code], [1 => ['pipe', 'w']], $Pipes);
-        return 'http://' . trim((string) fgets($Pipes[1])) . '/';
+        $Base = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'prtgtest_' . getmypid() . '_' . bin2hex(random_bytes(4));
+        file_put_contents($Base . '.json', json_encode([$Before, $After]));
+        @unlink($Base . '.flag');
+        $Router = '<?php $a = json_decode(file_get_contents(' . var_export($Base . '.json', true) . '), true); $f = ' . var_export($Base . '.flag', true) . ';'
+            . '$u = $_SERVER["REQUEST_URI"] . " "; $p = (string) file_get_contents("php://input");'
+            . 'if (($_SERVER["REQUEST_METHOD"] == "POST") && str_starts_with($u, "/editsettings?") && str_contains($p, "url_9=") && str_contains($p, "id=new")) { file_put_contents($f, "1"); }'
+            . '$b = ""; foreach ($a[is_file($f) ? 1 : 0] as $k => $v) { if (preg_match("/[?&]" . preg_quote($k, "/") . "(&|\\s)/", $u)) { $b = $v; } }'
+            . 'header("Content-Type: text/html"); echo $b;';
+        file_put_contents($Base . '.php', $Router);
+        // Freien Port ermitteln
+        $Socket = stream_socket_server('tcp://127.0.0.1:0');
+        $Address = stream_socket_get_name($Socket, false);
+        fclose($Socket);
+        $Process = proc_open([PHP_BINARY, '-S', $Address, $Base . '.php'], [1 => ['file', $Base . '.log', 'a'], 2 => ['file', $Base . '.log', 'a']], $Pipes);
+        $Pipes = [$Base];
+        // Warten, bis der Server Verbindungen annimmt
+        $Until = microtime(true) + 5;
+        do {
+            $Test = @stream_socket_client('tcp://' . $Address, $ErrorCode, $ErrorText, 0.2);
+            if ($Test !== false) {
+                fclose($Test);
+                break;
+            }
+            usleep(50000);
+        } while (microtime(true) < $Until);
+        return 'http://' . $Address . '/';
+    }
+
+    private function stopServer(mixed $Process, mixed $Pipes): void
+    {
+        proc_terminate($Process);
+        proc_close($Process);
+        foreach (['.json', '.flag', '.php', '.log'] as $Extension) {
+            @unlink($Pipes[0] . $Extension);
+        }
     }
 
     private static function templateForm(string $Name, string $Url, bool $Active = true, bool $HttpActive = true, int $Method = 1, string $Payload = "%deviceid\r\n%sensorid"): string
